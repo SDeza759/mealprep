@@ -1,130 +1,136 @@
 import { useMemo, useState } from 'react';
-import { RECIPES } from '../core/index.js';
-import { fmtInt, formatWeight, getUnitDisplay } from '../core/display.js';
-import { Card, Button, Bar, Icon, Empty, Confirm } from '../ui/index.jsx';
-import { useStats, useLogEaten, useSettings } from './hooks.js';
+import { fmtInt } from '../core/display.js';
+import * as ops from '../core/planOps.js';
+import { Group, Row, Section, Empty, Icon, Bar, cx } from '../ui/index.jsx';
+import { usePlansDoc, useStats, useTargets, useLog } from './hooks.js';
+import { eatenDays } from './derive.js';
+import { addDaysIso, parseIso, todayIso, weekdayIndex } from './dates.js';
+import { SHORT, fmtShortDate, plural } from './common.js';
 
-// Eaten history. The old app's Stats view, trimmed to what earns its place on a phone.
-export default function LogView() {
-  const [stats, setStats] = useStats();
-  const [settings] = useSettings();
-  const { count: eatenCount, logEaten } = useLogEaten();
-  const [confirmDel, setConfirmDel] = useState(null);
-  const [showAllRecipes, setShowAllRecipes] = useState(false);
+// History: what you actually ate, from the eaten log (snapshots taken when a meal is checked off, so
+// later plan edits never change it). There is no separate "log" step. Old-app logs (stats.plans) are
+// listed underneath and count toward recipe totals.
+export default function LogView({ onOpenDay }) {
+  const [plans] = usePlansDoc();
+  const log = useLog();
+  const [stats] = useStats();
+  const T = useTargets();
+  const [showLegacy, setShowLegacy] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const days = useMemo(() => eatenDays(log, plans), [log, plans]);
+  const legacy = (stats && stats.plans) || [];
+  const today = todayIso();
 
-  const plans = stats.plans || [];
+  const okOf = (d) => ops.zoneCheck(d.totals, T).ok;
+  // Stats count finished days only — today is still in progress.
+  const recent = days.filter((d) => d.iso > addDaysIso(today, -31) && d.iso < today);
+  const onTarget = recent.filter(okOf).length;
+  const avgKcal = recent.length ? recent.reduce((s, d) => s + d.totals.calories, 0) / recent.length : 0;
 
-  const derived = useMemo(() => {
-    if (!plans.length) return null;
-    const recipeMap = {};
-    RECIPES.forEach((r) => { recipeMap[r.name] = { name: r.name, cuisine: r.cuisine, count: 0, lastDate: null }; });
-    plans.forEach((p) => p.meals.forEach((m) => {
-      if (!recipeMap[m.recipe]) recipeMap[m.recipe] = { name: m.recipe, cuisine: m.cuisine, count: 0, lastDate: null };
-      recipeMap[m.recipe].count++;
-      if (!recipeMap[m.recipe].lastDate || p.date > recipeMap[m.recipe].lastDate) recipeMap[m.recipe].lastDate = p.date;
-    }));
-    const recipes = Object.values(recipeMap).sort((a, b) => (b.count !== a.count ? b.count - a.count : a.name.localeCompare(b.name)));
-    const trends = plans.map((p) => {
-      const hit = (v, t) => Math.abs(v / t - 1) <= 0.05;
-      return { date: p.date, avg: p.avgDaily, cal: hit(p.avgDaily.calories, p.targets.calories), c: hit(p.avgDaily.carbs, p.targets.carbs), p: hit(p.avgDaily.protein, p.targets.protein), f: hit(p.avgDaily.fat, p.targets.fat), id: p.id, score: p.consistencyScore, meals: p.totalMeals };
-    });
-    const cuisineTotals = {}; let totalCuisine = 0;
-    plans.forEach((p) => Object.keys(p.cuisines).forEach((c) => { cuisineTotals[c] = (cuisineTotals[c] || 0) + p.cuisines[c]; totalCuisine += p.cuisines[c]; }));
-    const cuisines = Object.entries(cuisineTotals).sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count, pct: Math.round((count / totalCuisine) * 100) }));
-    const ingTotals = {};
-    plans.forEach((p) => Object.entries(p.ingredientGrams || p.ingredientCounts || {}).forEach(([n, g]) => { ingTotals[n] = (ingTotals[n] || 0) + g; }));
-    const ingredients = Object.entries(ingTotals).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([name, grams]) => ({ name, grams: Math.round(grams) }));
-    const avgScore = Math.round(plans.reduce((s, p) => s + p.consistencyScore, 0) / plans.length);
-    const dates = plans.map((p) => p.date).sort();
-    let streak = 1, longest = 1;
-    for (let i = 1; i < dates.length; i++) {
-      const diff = Math.round((new Date(dates[i]) - new Date(dates[i - 1])) / 86400000);
-      streak = diff <= 8 ? streak + 1 : 1;
-      if (streak > longest) longest = streak;
-    }
-    if (dates.length <= 1) { streak = plans.length; longest = plans.length; }
-    return { recipes, trends, cuisines, ingredients, avgScore, streak, longest, eatenRecipes: recipes.filter((r) => r.count > 0).length };
-  }, [plans]);
+  const chart = useMemo(() => {
+    const byIso = Object.fromEntries(days.map((d) => [d.iso, d]));
+    return Array.from({ length: 14 }, (_, i) => { const iso = addDaysIso(today, i - 13); return { iso, d: byIso[iso] || null }; });
+  }, [days, today]);
+  const top = Math.max(T.calories * 1.15, ...chart.map((c) => (c.d ? c.d.totals.calories : 0)));
 
-  const deleteEntry = (id) => setStats({ ...stats, plans: plans.filter((p) => p.id !== id) });
+  const recipes = useMemo(() => {
+    const counts = {};
+    days.forEach((d) => d.names.forEach((nm) => { if (nm !== 'Protein shake') counts[nm] = (counts[nm] || 0) + 1; }));
+    legacy.forEach((p) => (p.meals || []).forEach((m) => { counts[m.recipe] = (counts[m.recipe] || 0) + 1; }));
+    return Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [days, legacy]);
+
+  if (!days.length && !legacy.length) {
+    return (
+      <Group>
+        <Empty icon="chart" title="No history yet">
+          Check off meals on Home as you eat them. Your history builds itself from those checks — there's nothing else to log.
+        </Empty>
+      </Group>
+    );
+  }
 
   return (
     <>
-      <Card className="stack">
-        <div className="section-head"><div className="eyebrow">Ticked, not yet logged</div><div className="small muted">{eatenCount} meal{eatenCount === 1 ? '' : 's'}</div></div>
-        <div className="small muted" style={{ lineHeight: 1.45 }}>Tick meals as you eat them (on Home or in the plan), then log them here. Logging records what you actually ate and clears the ticks.</div>
-        <Button variant="primary" block icon="clipboard" onClick={logEaten} disabled={!eatenCount}>Log {eatenCount || ''} eaten meal{eatenCount === 1 ? '' : 's'}</Button>
-      </Card>
-      {!derived ? (
-        <Card><Empty title="Nothing logged yet">Your eaten history — recipes, cuisines, macro consistency — builds up here.</Empty></Card>
-      ) : (
-        <>
-          <div className="grid-3">
-            <Card className="kpi"><div className="eyebrow" style={{ fontSize: 10 }}>Logged</div><div className="num">{plans.length}</div></Card>
-            <Card className="kpi"><div className="eyebrow" style={{ fontSize: 10 }}>Avg score</div><div className="num">{derived.avgScore}</div></Card>
-            <Card className="kpi"><div className="eyebrow" style={{ fontSize: 10 }}>Streak</div><div className="num">{derived.streak}<span className="small muted" style={{ fontFamily: 'var(--font)', fontWeight: 500 }}> / {derived.longest}</span></div></Card>
-          </div>
-          <Card className="stack">
-            <div className="eyebrow">Macro trend · daily average per log</div>
-            <div className="list">
-              {derived.trends.slice().reverse().map((w) => (
-                <div key={w.id} className="item" style={{ padding: '8px 0' }}>
-                  <div className="grow stack-sm" style={{ gap: 2 }}>
-                    <div className="row-sm"><span className="strong small">{w.date}</span><span className="small muted">· {w.meals} meals · score {w.score}</span></div>
-                    <div className="small row-sm wrap" style={{ gap: 8 }}>
-                      {[['kcal', fmtInt(w.avg.calories), w.cal], ['C', `${Math.round(w.avg.carbs)} g`, w.c], ['P', `${Math.round(w.avg.protein)} g`, w.p], ['F', `${Math.round(w.avg.fat)} g`, w.f]].map(([l, v, ok]) => (
-                        <span key={l} style={{ color: ok ? 'var(--fg)' : 'var(--warn)' }}>{l} {v}</span>
-                      ))}
-                    </div>
-                  </div>
-                  <button type="button" className="icon-btn sm muted" aria-label="Delete log" onClick={() => setConfirmDel(w.id)}><Icon name="trash" size={16} /></button>
-                </div>
-              ))}
+      <Group pad>
+        <div className="stats" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+          <div className="stat"><span className="stat-label">Days logged</span><span className="stat-num">{recent.length}</span><span className="tiny muted">last 30 days</span></div>
+          <div className="stat"><span className="stat-label">On target</span><span className="stat-num">{onTarget}</span><span className="tiny muted">{recent.length ? `${Math.round((onTarget / recent.length) * 100)}% of days` : '—'}</span></div>
+          <div className="stat"><span className="stat-label">Avg eaten</span><span className="stat-num">{recent.length ? fmtInt(avgKcal) : '—'}<span className="unit">kcal</span></span><span className="tiny muted">target {fmtInt(T.calories)}</span></div>
+        </div>
+      </Group>
+
+      <Section label="Last 14 days" right={(
+        <span className="tiny muted hstack-sm" style={{ gap: 12 }}>
+          <span className="hstack-sm" style={{ gap: 5 }}><span className="chart-key" style={{ background: 'var(--accent)' }} />On target</span>
+          <span className="hstack-sm" style={{ gap: 5 }}><span className="chart-key" style={{ background: 'color-mix(in srgb, var(--accent) 40%, var(--surface3))' }} />Partly</span>
+          <span className="hstack-sm" style={{ gap: 5 }}><span style={{ width: 14, borderTop: '1px dashed var(--muted)' }} />Target</span>
+        </span>
+      )}>
+        <Group pad>
+          <div className="chart" role="img" aria-label="Calories eaten per day over the last 14 days">
+            <div className="chart-plot">
+              <div className="chart-target" style={{ bottom: `${(T.calories / top) * 100}%` }} />
+              {chart.map(({ iso, d }) => {
+                const kcal = d ? d.totals.calories : 0;
+                return (
+                  <button key={iso} type="button" className="chart-col" onClick={() => d && onOpenDay(iso)} disabled={!d}
+                    title={d ? `${fmtShortDate(parseIso(iso))}: ${fmtInt(kcal)} kcal eaten` : `${fmtShortDate(parseIso(iso))}: nothing checked off`}>
+                    <span className={cx('chart-bar', d && (okOf(d) ? 'ok' : 'part'))} style={{ height: `${Math.max(2, (kcal / top) * 100)}%` }} />
+                  </button>
+                );
+              })}
             </div>
-          </Card>
-          <Card className="stack">
-            <div className="section-head"><div className="eyebrow">Recipes eaten</div><div className="small muted">{derived.eatenRecipes} of {derived.recipes.length}</div></div>
-            <div className="stack-sm">
-              {(showAllRecipes ? derived.recipes : derived.recipes.filter((r) => r.count > 0).slice(0, 10)).map((r) => (
-                <div key={r.name} className="row-sm">
-                  <span className="small ellipsis" style={{ width: 150, flex: '0 0 auto', opacity: r.count ? 1 : 0.5 }}>{r.name}</span>
-                  <div className="grow"><Bar value={r.count} target={derived.recipes[0].count || 1} color="var(--protein)" thin /></div>
-                  <span className="num small" style={{ width: 28, textAlign: 'right' }}>{r.count || '—'}</span>
-                </div>
-              ))}
+            <div className="chart-labels">
+              {chart.map(({ iso }) => <span key={iso} style={iso === today ? { color: 'var(--accent-text)' } : undefined}>{SHORT[weekdayIndex(iso)].slice(0, 1)}</span>)}
             </div>
-            <button type="button" className="link" onClick={() => setShowAllRecipes(!showAllRecipes)}>{showAllRecipes ? 'Show top 10' : 'Show every recipe'}</button>
-          </Card>
-          <div className="grid-2">
-            <Card className="stack">
-              <div className="eyebrow">Cuisines</div>
-              <div className="stack-sm">
-                {derived.cuisines.map((c) => (
-                  <div key={c.name} className="row-sm">
-                    <span className="small ellipsis" style={{ width: 84, flex: '0 0 auto' }}>{c.name}</span>
-                    <div className="grow"><Bar value={c.pct} target={100} color="var(--carbs)" thin /></div>
-                    <span className="num small" style={{ width: 34, textAlign: 'right' }}>{c.pct}%</span>
-                  </div>
-                ))}
-              </div>
-              {derived.cuisines[0] && derived.cuisines[0].pct > 40 && <div className="small muted">{derived.cuisines[0].name} dominates at {derived.cuisines[0].pct}% — consider more variety.</div>}
-            </Card>
-            <Card className="stack">
-              <div className="eyebrow">Top ingredients</div>
-              <div className="stack-sm">
-                {derived.ingredients.map((ig) => (
-                  <div key={ig.name} className="row-sm">
-                    <span className="small ellipsis" style={{ width: 84, flex: '0 0 auto' }}>{ig.name}</span>
-                    <div className="grow"><Bar value={ig.grams} target={derived.ingredients[0].grams} color="var(--fat)" thin /></div>
-                    <span className="num small nowrap" style={{ textAlign: 'right' }}>{getUnitDisplay(ig.name, ig.grams) || formatWeight(ig.grams, settings.units)}</span>
-                  </div>
-                ))}
-              </div>
-            </Card>
           </div>
-        </>
+        </Group>
+      </Section>
+
+      {days.length > 0 && (
+        <Section label="Days">
+          <Group>
+            {(showAll ? days : days.slice(0, 7)).map((d) => {
+              const ok = okOf(d);
+              const pct = Math.round((d.totals.calories / T.calories) * 100);
+              return (
+                <Row key={d.iso} onClick={() => onOpenDay(d.iso)} chevron title={d.iso === today ? 'Today' : fmtShortDate(parseIso(d.iso))}
+                  sub={`${d.slots ? `${d.count} of ${d.slots}` : d.eaten} checked off · ${fmtInt(d.totals.calories)} kcal`}
+                  trailing={d.iso === today && !ok ? <span className="small muted">In progress</span>
+                    : ok ? <span className="status ok"><Icon name="checkCircle" size={15} stroke={2.2} />On target</span> : <span className="small muted">{pct}% of kcal</span>} />
+              );
+            })}
+          </Group>
+          {days.length > 7 && <button type="button" className="link quiet" onClick={() => setShowAll(!showAll)}>{showAll ? 'Show fewer' : `Show all ${days.length} days`}</button>}
+        </Section>
       )}
-      <Confirm open={!!confirmDel} onClose={() => setConfirmDel(null)} title="Delete this log entry?" confirmLabel="Delete" danger onConfirm={() => deleteEntry(confirmDel)} />
+
+      {recipes.length > 0 && (
+        <Section label="Most eaten">
+          <Group pad>
+            {recipes.slice(0, 8).map(([name, count]) => (
+              <div key={name} className="rank">
+                <span className="ellipsis">{name}</span>
+                <Bar value={count} target={recipes[0][1]} color="var(--fg2)" thin />
+                <span className="num" style={{ textAlign: 'right', fontSize: 16 }}>{count}</span>
+              </div>
+            ))}
+          </Group>
+        </Section>
+      )}
+
+      {legacy.length > 0 && (
+        <Section label="From the old app">
+          <Group>
+            <Row onClick={() => setShowLegacy(!showLegacy)} title={plural(legacy.length, 'log')} sub="Meals logged in Actual Size Optimizer"
+              trailing={<Icon name={showLegacy ? 'chevronUp' : 'chevronDown'} size={18} />} />
+            {showLegacy && legacy.slice().reverse().map((p) => (
+              <Row key={p.id || p.date} compact title={p.date} sub={`${plural(p.totalMeals || (p.meals || []).length, 'meal')} · avg ${fmtInt(p.avgDaily ? p.avgDaily.calories : 0)} kcal a day`} />
+            ))}
+          </Group>
+        </Section>
+      )}
     </>
   );
 }

@@ -1,74 +1,148 @@
 import { useState } from 'react';
 import { DAYS_NAMES, RECIPE_COOKING_DATA, round1 } from '../core/index.js';
-import { ingQtyText, fmtInt } from '../core/display.js';
-import { Sheet, Button, Stepper, Tag, Icon, Chip, cx } from '../ui/index.jsx';
-import { macroLine } from './common.js';
-import { useFavorites, useSettings } from './hooks.js';
+import { fmtInt } from '../core/display.js';
+import { Sheet, Button, IconButton, Stepper, Toggle, Check, Section, Group, Row, Icon } from '../ui/index.jsx';
+import { MACROS, fmtShortDate, fmtDaySpan } from './common.js';
+import { parseIso } from './dates.js';
+import { useFavorites, useSettings, useDayGroups, useUnits, useLog } from './hooks.js';
+import { eatenOn } from './log.js';
+import { addDaysIso } from './dates.js';
+import { unitForDay } from '../core/planOps.js';
+import { amountParts } from './amounts.js';
 
-// readOnly hides the editing actions (swap, remove) — Home logs, Fuel edits.
-export default function MealDetailSheet({ planDoc, di, mi, onClose, actions, onSwap, readOnly = false }) {
+export function MacroTiles({ m }) {
+  return (
+    <div className="macro-tiles">
+      <div className="mtile"><span className="num">{fmtInt(m.calories)}</span><span className="mtile-label">kcal</span></div>
+      {MACROS.map((x) => (
+        <div key={x.key} className="mtile">
+          <span className="num">{Math.round(m[x.key])}<span className="unit">g</span></span>
+          <span className="mtile-label"><span className="mdot" style={{ '--c': x.color }} />{x.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Ingredients({ ingredients, units, scaledNote = false }) {
+  const [open, setOpen] = useState(false);
+  const main = ingredients.filter((x) => !x.isSpice);
+  const spices = ingredients.filter((x) => x.isSpice);
+  return (
+    <>
+      <div className="ing-list">
+        {main.map((ing, i) => {
+          const a = amountParts(ing, units);
+          return (
+            <div key={i} className="ing">
+              <span>{ing.name}</span>
+              <span className="ing-amt">{a.main}{a.alt && <span className="muted" style={{ fontWeight: 500, fontSize: 13, marginLeft: 6 }}>{a.alt}</span>}</span>
+            </div>
+          );
+        })}
+      </div>
+      {spices.length > 0 && (
+        <div className="small muted" style={{ lineHeight: 1.5 }}>
+          <span className="strong" style={{ fontWeight: 600 }}>Seasoning </span>
+          {spices.map((s) => `${s.name} (${amountParts(s, units).main})`).join(', ')}
+        </div>
+      )}
+      <button type="button" className="disclose" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <Icon name={open ? 'chevronDown' : 'chevronRight'} size={16} stroke={2.25} />Nutrition per ingredient
+      </button>
+      {open && (
+        <table className="ing-table">
+          <thead><tr><th>Ingredient</th><th>g</th><th>kcal</th><th>C</th><th>P</th><th>F</th></tr></thead>
+          <tbody>
+            {main.map((ing, i) => (
+              <tr key={i}>
+                <td>{ing.name}{scaledNote && ing.adjustment && <div className="tiny muted">{ing.adjustment.replace(/ for macro balance$/, '')}</div>}</td>
+                <td>{Math.round(ing.grams)}</td><td>{round1(ing.calories)}</td><td>{round1(ing.carbs)}</td><td>{round1(ing.protein)}</td><td>{round1(ing.fat)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
+  );
+}
+
+export function Steps({ cook }) {
+  if (!cook || !cook.steps || !cook.steps.length) return <div className="small muted">No written steps for this recipe.</div>;
+  return <ol className="steps">{cook.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>;
+}
+
+// One planned meal. mode 'home' logs (eaten); mode 'plan' edits — cook ahead or fresh, per-day eaten
+// and portions, swap, remove. `days` lists the block's days ({ di, iso }) for the per-day rows.
+export default function MealDetailSheet({ mode = 'plan', planDoc, di, mi, iso, days, onClose, actions, onSwap }) {
   const [favorites, toggleFav] = useFavorites();
   const [settings] = useSettings();
-  const [stepsOpen, setStepsOpen] = useState(true);
+  const [dg] = useDayGroups();
+  const units = useUnits();
+  const log = useLog();
   const day = planDoc && planDoc.days[di];
   const meal = day && day.meals[mi];
   if (!meal) return null;
   const key = `${di}-${mi}`;
-  const isEaten = !!planDoc.eaten[key];
-  const servings = planDoc.servings[key] || 1;
   const isFresh = planDoc.tags[key] === 'fresh';
   const cook = RECIPE_COOKING_DATA[meal.originalName];
-  const mainIngs = meal.ingredients.filter((x) => !x.isSpice);
-  const spiceIngs = meal.ingredients.filter((x) => x.isSpice);
   const isFav = !!favorites[meal.originalName];
+  const unit = unitForDay(units, di);
+  const cookDay = unit ? dg.cookDays[unit.lead] : null;
+  const cookName = cookDay != null && cookDay !== '' ? DAYS_NAMES[cookDay] : null;
+  const list = days && days.length ? days : [{ di, iso }];
+  const when = list.length > 1 && list[0].iso ? fmtDaySpan(list[0].iso, list[list.length - 1].iso) : list[0].iso ? fmtShortDate(parseIso(list[0].iso)) : DAYS_NAMES[di];
+  const isoOf = (d) => (planDoc.weekStart ? addDaysIso(planDoc.weekStart, d) : null);
+  const eatenAt = (d) => { const iso = isoOf(d); return !!iso && !!eatenOn(log, iso, planDoc.days[d]).slots[mi]; };
+  const isEaten = eatenAt(di);
+
+  const footer = mode === 'home'
+    ? <Button block variant={isEaten ? 'secondary' : 'primary'} icon={isEaten ? 'checkCircle' : 'check'} onClick={() => actions.toggleEaten(di, mi)}>{isEaten ? 'Eaten' : 'Mark eaten'}</Button>
+    : (
+      <>
+        <Button icon="trash" variant="danger" onClick={() => { actions.remove(di, mi); onClose(); }}>Remove</Button>
+        <Button block icon="swap" onClick={() => onSwap(di, mi)}>Swap recipe</Button>
+      </>
+    );
 
   return (
-    <Sheet open onClose={onClose}
-      title={<span className="row-sm wrap">{meal.name}{meal.variantLabel && <Tag>{meal.variantLabel}</Tag>}<Tag>{meal.cuisine}</Tag></span>}
-      subtitle={DAYS_NAMES[di]}
-      footer={
+    <Sheet open onClose={onClose} title={meal.name} subtitle={[meal.variantLabel, meal.cuisine, when].filter(Boolean).join(' · ')}
+      headRight={<IconButton icon="star" label={isFav ? 'Remove from favorites' : 'Add to favorites'} size="sm" filled on={isFav} onClick={() => toggleFav(meal.originalName)} />}
+      footer={footer}>
+      <MacroTiles m={meal.totalMacros} />
+
+      {mode === 'plan' && (
         <>
-          {!readOnly && <Button variant="ghost" icon="swap" onClick={() => onSwap(di, mi)}>Swap</Button>}
-          {!readOnly && <Button variant="danger" icon="trash" onClick={() => { actions.remove(di, mi); onClose(); }} aria-label="Remove meal" />}
-          <Button variant="ghost" icon="star" onClick={() => toggleFav(meal.originalName)} className={isFav ? 'accent' : ''} aria-label={isFav ? 'Unfavorite' : 'Favorite'} />
-          <Button variant={isEaten ? 'primary' : 'ghost'} icon="check" block onClick={() => actions.toggleEaten(di, mi)}>{isEaten ? 'Eaten' : 'Mark eaten'}</Button>
+          <Group>
+            <Row title="Cook ahead" sub={isFresh ? 'Off — cooked fresh on the day, not part of Cook day' : cookName ? `Batch-cooked ${cookName} with the rest` : 'Batch-cooked with the rest'}
+              trailing={<Toggle on={!isFresh} onChange={() => actions.toggleTag(di, mi)} label="Cook ahead" />} />
+          </Group>
+          <Section label={list.length > 1 ? 'Days' : 'Day'} right={<span className="tiny muted">Eaten · portions</span>}>
+            <Group>
+              {list.map((x) => {
+                const k = `${x.di}-${mi}`;
+                const portions = planDoc.servings[k] || 1;
+                const eaten = eatenAt(x.di);
+                return (
+                  <Row key={x.di} compact leading={<Check on={eaten} onChange={() => actions.toggleEaten(x.di, mi)} label={`Eaten on ${DAYS_NAMES[x.di]}`} />}
+                    title={x.iso ? fmtShortDate(parseIso(x.iso)) : DAYS_NAMES[x.di]} sub={eaten ? 'Eaten' : null}
+                    trailing={<Stepper value={portions} onChange={(v) => actions.setServing(x.di, mi, v)} min={1} max={12} unit="portions" unitOne="portion" ariaLabel={`Portions on ${DAYS_NAMES[x.di]}`} />} />
+                );
+              })}
+            </Group>
+            <div className="note">Extra portions add to the grocery list and Cook day — handy when you cook for two.</div>
+          </Section>
         </>
-      }>
-      <div className="row between">
-        <div className="stack-sm" style={{ gap: 3 }}>
-          <div className="num" style={{ fontSize: 26 }}>{fmtInt(meal.totalMacros.calories)} <span className="eyebrow">kcal</span></div>
-          <div className="small muted">{macroLine(meal.totalMacros, { kcal: false })}</div>
-        </div>
-        <div className="stack-sm" style={{ alignItems: 'flex-end', gap: 4 }}>
-          <Stepper value={servings} onChange={(v) => actions.setServing(di, mi, v)} min={1} max={12} ariaLabel="Servings" />
-          <div className="eyebrow" style={{ fontSize: 10 }}>servings (grocery)</div>
-        </div>
-      </div>
-      <div className="row-sm wrap">
-        <Chip on={!isFresh} icon={isFresh ? undefined : 'pot'} onClick={() => actions.toggleTag(di, mi)}>{isFresh ? 'Fresh · cook that day' : 'Batch · cook ahead'}</Chip>
-        {cook && <span className="small muted">Prep {cook.prepTime} · Cook {cook.cookTime}</span>}
-      </div>
-      <table className="ing-table">
-        <thead><tr><th>Ingredient</th><th>Qty</th><th>kcal</th><th>C</th><th>P</th><th>F</th></tr></thead>
-        <tbody>
-          {mainIngs.map((ing, i) => (
-            <tr key={i}>
-              <td>{ing.name}{ing.adjustment && <div className="small" style={{ color: 'var(--warn)' }}>{ing.adjustment}</div>}</td>
-              <td className="nowrap">{ingQtyText(ing, settings.units)}</td>
-              <td>{round1(ing.calories)}</td><td>{round1(ing.carbs)}</td><td>{round1(ing.protein)}</td><td>{round1(ing.fat)}</td>
-            </tr>
-          ))}
-          {spiceIngs.length > 0 && <tr><td colSpan={6} className="muted">{spiceIngs.map((s) => s.name).join(', ')}</td></tr>}
-        </tbody>
-      </table>
-      {cook && cook.steps && (
-        <div className="stack">
-          <button type="button" className="row-sm link" onClick={() => setStepsOpen(!stepsOpen)}>
-            <Icon name={stepsOpen ? 'chevronDown' : 'chevronRight'} size={16} />Cooking instructions
-          </button>
-          {stepsOpen && <ol className={cx('steps', 'small')}>{cook.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>}
-        </div>
       )}
+
+      <Section label="Ingredients" right={cook && <span className="small muted">Prep {cook.prepTime} · Cook {cook.cookTime}</span>}>
+        <Ingredients ingredients={meal.ingredients} units={settings.units} scaledNote />
+      </Section>
+
+      <Section label="Steps">
+        <Steps cook={cook} />
+      </Section>
     </Sheet>
   );
 }
+

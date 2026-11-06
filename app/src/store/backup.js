@@ -7,7 +7,7 @@ export function buildBackup() {
   return { app: 'dialed', format: 1, exportedAt: new Date().toISOString(), docs: allDocs() };
 }
 
-const KNOWN_DOCS = ['settings', 'daygroups', 'plan', 'plans', 'savedPlans', 'favorites', 'stats', 'overrides', 'habits', 'body', 'train', 'meta'];
+const KNOWN_DOCS = ['settings', 'daygroups', 'plan', 'plans', 'log', 'savedPlans', 'favorites', 'stats', 'overrides', 'habits', 'body', 'train', 'meta'];
 
 // Returns { source: 'dialed' | 'legacy', docs: {...} } or throws with a readable message.
 export function parseBackup(text) {

@@ -28,8 +28,8 @@ export default function Shell({ children }) {
     <>
       <nav className="sidebar" aria-label="Sections">
         <div className="brand">
-          <Icon name="today" size={26} stroke={2} style={{ color: 'var(--accent)' }} />
-          <div className="num brand-name">DIALED</div>
+          <Icon name="today" size={24} stroke={2.25} style={{ color: 'var(--accent)' }} />
+          <div className="brand-name">DIALED</div>
         </div>
         {SIDE.map((t) => (
           <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => `nav${isActive ? ' on' : ''}`}>
@@ -37,17 +37,20 @@ export default function Shell({ children }) {
           </NavLink>
         ))}
         <div className="grow" />
-        <Seg value={settings.theme} onChange={(v) => patch({ theme: v })} options={[
-          { value: 'system', label: 'Auto', icon: 'monitor' },
-          { value: 'light', label: 'Light', icon: 'sun' },
-          { value: 'dark', label: 'Dark', icon: 'moon' },
-        ]} />
+        <div className="side-foot">
+          <span className="tiny muted">Theme</span>
+          <Seg label="Theme" value={settings.theme} onChange={(v) => patch({ theme: v })} options={[
+            { value: 'system', icon: 'monitor', title: 'Match the system' },
+            { value: 'light', icon: 'sun', title: 'Light' },
+            { value: 'dark', icon: 'moon', title: 'Dark' },
+          ]} />
+        </div>
       </nav>
       <main className="shell-main">{children}</main>
       <nav className="tabbar" aria-label="Sections">
         {TABS.map((t) => (
           <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => `tab${isActive ? ' on' : ''}`}>
-            <Icon name={t.icon} size={22} />{t.label}
+            <Icon name={t.icon} size={24} stroke={1.9} />{t.label}
           </NavLink>
         ))}
       </nav>

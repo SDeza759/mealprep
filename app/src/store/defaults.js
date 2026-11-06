@@ -19,6 +19,7 @@ export const DEFAULT_DAYGROUPS = Object.freeze({
 });
 
 export const DEFAULT_PLANS = Object.freeze({ weeks: {} }); // { [mondayIso]: week plan }
+export const DEFAULT_LOG = Object.freeze({ days: {} });    // { [iso]: { [recipe key]: eaten snapshot } } — see fuel/log.js
 export const DEFAULT_LIST = Object.freeze([]);
 export const DEFAULT_MAP = Object.freeze({});
 export const DEFAULT_STATS = Object.freeze({ plans: [] });

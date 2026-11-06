@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { fmtInt } from '../core/display.js';
 import * as ops from '../core/planOps.js';
-import { Icon, cx } from '../ui/index.jsx';
-import { groupColor } from './common.js';
-import { isoDate, parseIso, todayIso, weekStartOf, weekdayIndex, addDaysIso, mondayOf } from './dates.js';
+import { Icon, IconButton, Button, cx } from '../ui/index.jsx';
+import { MONTH_LONG, SHORT } from './common.js';
+import { isoDate, parseIso, todayIso, weekStartOf, weekdayIndex, mondayOf } from './dates.js';
+import { eatenOn } from './log.js';
 
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const MAX_NAMES = 4;
 
 export function monthOf(iso) { const d = parseIso(iso); return { y: d.getFullYear(), m: d.getMonth() }; }
@@ -15,15 +15,13 @@ export function monthCells(y, m) {
   return Array.from({ length: 42 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; });
 }
 
-// The grid itself: day-of-week header plus 42 cells. Read-only on purpose: clicking a day selects
-// it — Generate, Cook day and the Week view follow — and a double-click opens its week. The N days
-// Generate would cover from the selected day are tinted, so "Generate 14 days" is visible before it
-// is pressed. `compact` is the phone form: number + group dot, like the iPhone Calendar month.
-export function MonthCells({ y, m, date, onSelect, onOpenWeek, plans, excluded, T, n, compact = false }) {
+// The grid: weekday header plus 42 cells. Read-only on purpose — a click selects the day (the strip,
+// Generate and the list follow) and a double-click opens its week. `compact` is the phone form:
+// the date plus a dot for planned days, like the iPhone Calendar month.
+export function MonthCells({ y, m, date, onSelect, onOpenWeek, plans, log, excluded, T, compact = false }) {
   const today = todayIso();
   const cells = useMemo(() => monthCells(y, m), [y, m]);
   const weeks = (plans && plans.weeks) || {};
-  const rangeEnd = addDaysIso(date, n); // exclusive
 
   const info = (d) => {
     const iso = isoDate(d);
@@ -31,55 +29,45 @@ export function MonthCells({ y, m, date, onSelect, onOpenWeek, plans, excluded, 
     const wk = weeks[weekStartOf(iso)];
     const day = wk && wk.days ? wk.days[di] : null;
     const planned = !!(day && day.meals && day.meals.length);
-    const isFree = excluded.includes(di);
-    const entry = wk && wk.groups && wk.groups[di];
-    const total = planned ? day.meals.length + (day.proteinShake ? 1 : 0) : 0;
-    let eaten = 0;
-    if (planned && wk.eaten) for (let mi = 0; mi < total; mi++) if (wk.eaten[`${di}-${mi}`]) eaten++;
+    const e = planned ? eatenOn(log, iso, day) : null;
     return {
-      iso, out: d.getMonth() !== m, isFree, planned,
-      color: groupColor(entry ? entry.groupIndex : -1),
+      iso, out: d.getMonth() !== m, isFree: excluded.includes(di), planned,
       names: planned ? day.meals.map((meal) => meal.name) : [],
       kcal: planned ? day.totals.calories : 0,
-      shake: planned && !!day.proteinShake,
       warn: planned && !ops.zoneCheck(day.totals, T).ok,
-      eaten, total,
-      inRange: !isFree && iso >= date && iso < rangeEnd,
+      eaten: e ? e.count : 0, total: e ? e.planned : 0,
     };
   };
 
   return (
-    <div className={cx('month', compact && 'compact')}>
-      {ops.SHORT_DAYS.map((d) => <div key={d} className="month-dow">{d}</div>)}
+    <div className={cx('month', compact ? 'compact' : 'full')}>
+      {SHORT.map((d) => <div key={d} className="month-dow">{compact ? d.slice(0, 1) : d}</div>)}
       {cells.map((d) => {
         const c = info(d);
         return (
-          <button key={c.iso} type="button" aria-pressed={c.iso === date} aria-label={`${c.iso}${c.iso === today ? ' (today)' : ''}`}
-            className={cx('mcell', compact && 'compact', c.out && 'out', c.iso === date && 'on', c.iso === today && 'today', c.inRange && 'range', c.isFree && 'free')}
+          <button key={c.iso} type="button" aria-pressed={c.iso === date} aria-label={`${c.iso}${c.iso === today ? ', today' : ''}${c.isFree ? ', free day' : c.planned ? ', planned' : ''}`}
+            className={cx('mcell', compact && 'compact', c.out && 'out', c.iso === date && 'on', c.iso === today && 'today', c.isFree && 'free')}
             onClick={() => onSelect(c.iso)} onDoubleClick={onOpenWeek ? () => onOpenWeek(c.iso) : undefined}>
             {compact ? (
               <>
-                <span className="num mcell-num">{d.getDate()}</span>
-                {c.planned && <span className="dot" style={{ '--c': c.color }} />}
+                <span className="mcell-num">{d.getDate()}</span>
+                <span className="sday-mark" style={{ background: c.planned ? undefined : 'transparent' }} />
               </>
             ) : (
               <>
                 <div className="mcell-head">
-                  <span className="num mcell-num">{d.getDate()}</span>
-                  {c.isFree
-                    ? <span className="eyebrow" style={{ fontSize: 9, color: 'var(--dim)', letterSpacing: '0.08em' }}>free</span>
-                    : c.planned && <span className="dot" style={{ '--c': c.color }} />}
+                  <span className="mcell-num">{d.getDate()}</span>
+                  {c.isFree && <span className="tiny dim">Free</span>}
                 </div>
                 {c.names.slice(0, MAX_NAMES).map((name, i) => <div key={i} className="mcell-meal">{name}</div>)}
                 {c.names.length > MAX_NAMES && <div className="mcell-meal muted">+{c.names.length - MAX_NAMES} more</div>}
                 {c.planned && (
                   <div className="mcell-foot">
-                    <span className="num" style={{ fontSize: 14, color: 'var(--fg)' }}>{fmtInt(c.kcal)}</span>
-                    {c.shake && <span>+ shake</span>}
+                    <span className="num" style={{ fontSize: 14, color: 'var(--fg2)' }}>{fmtInt(c.kcal)}</span>
                     {c.warn && <Icon name="alert" size={13} style={{ color: 'var(--warn)' }} />}
                     {c.eaten > 0 && (
-                      <span className="row-sm" style={{ gap: 2, marginLeft: 'auto', color: c.eaten === c.total ? 'var(--accent-text)' : undefined }}>
-                        <Icon name="check" size={12} stroke={2.5} />{c.eaten < c.total ? `${c.eaten}/${c.total}` : ''}
+                      <span className="hstack-sm" style={{ gap: 2, marginLeft: 'auto', color: c.eaten === c.total ? 'var(--good)' : undefined }}>
+                        <Icon name="check" size={12} stroke={2.6} />{c.eaten < c.total ? `${c.eaten}/${c.total}` : ''}
                       </span>
                     )}
                   </div>
@@ -93,32 +81,33 @@ export function MonthCells({ y, m, date, onSelect, onOpenWeek, plans, excluded, 
   );
 }
 
-// Desktop month view: arrows + label on the left, Today and the Week | Month toggle on the right.
-export default function MonthGrid({ date, onSelect, onOpenWeek, month, onMonth, plans, excluded, T, n, head }) {
+// Laptop month view: arrows and the month name on the left, Today and the Week | Month toggle right.
+export default function MonthGrid({ date, onSelect, onOpenWeek, month, onMonth, plans, log, excluded, T, head }) {
   const today = todayIso();
   const shift = (k) => { const d = new Date(month.y, month.m + k, 1); onMonth({ y: d.getFullYear(), m: d.getMonth() }); };
   return (
-    <div className="stack-sm">
-      <div className="pager-head">
-        <div className="row-sm" style={{ gap: 4 }}>
-          <button type="button" className="icon-btn sm muted" aria-label="Previous month" onClick={() => shift(-1)}><Icon name="chevronLeft" size={18} /></button>
-          <span className="strong" style={{ minWidth: 150, textAlign: 'center' }}>{MONTH_NAMES[month.m]} {month.y}</span>
-          <button type="button" className="icon-btn sm muted" aria-label="Next month" onClick={() => shift(1)}><Icon name="chevronRight" size={18} /></button>
+    <div className="stack-sm" style={{ gap: 10 }}>
+      <div className="strip-head">
+        <div className="hstack-sm" style={{ gap: 2 }}>
+          <IconButton icon="chevronLeft" label="Previous month" size="sm" onClick={() => shift(-1)} />
+          <span className="strip-title" style={{ minWidth: 150, textAlign: 'center' }}>{MONTH_LONG[month.m]} {month.y}</span>
+          <IconButton icon="chevronRight" label="Next month" size="sm" onClick={() => shift(1)} />
         </div>
-        <div className="row-sm" style={{ gap: 12 }}>
-          {date !== today && <button type="button" className="link" onClick={() => onSelect(today)}>Today</button>}
+        <div className="hstack-sm">
+          {(date !== today || month.y !== monthOf(today).y || month.m !== monthOf(today).m) && <Button size="sm" variant="quiet" onClick={() => { onSelect(today); onMonth(monthOf(today)); }}>Today</Button>}
           {head}
         </div>
       </div>
-      <MonthCells y={month.y} m={month.m} date={date} onSelect={onSelect} onOpenWeek={onOpenWeek} plans={plans} excluded={excluded} T={T} n={n} />
+      <MonthCells y={month.y} m={month.m} date={date} onSelect={onSelect} onOpenWeek={onOpenWeek} plans={plans} log={log} excluded={excluded} T={T} />
+      <div className="tiny muted" style={{ padding: '0 2px' }}>Click a day to plan from it · double-click to see its week</div>
     </div>
   );
 }
 
 // Phone month view: compact grids a year either side of this month, swiped page by page like the
-// week strip. Swiping changes the visible month only; the selection stays where it was.
+// day strip. Swiping changes the visible month only; the selection stays where it was.
 const SPAN = 13;
-export function MonthPager({ date, onSelect, month, onMonth, plans, excluded, T, n, head }) {
+export function MonthPager({ date, onSelect, month, onMonth, plans, log, excluded, T, head }) {
   const today = todayIso();
   const ref = useRef(null);
   const months = useMemo(() => {
@@ -129,7 +118,6 @@ export function MonthPager({ date, onSelect, month, onMonth, plans, excluded, T,
   const pageRef = useRef(idx < 0 ? SPAN : idx);
   const align = useCallback((p) => { const el = ref.current; if (el) el.scrollLeft = p * el.clientWidth; }, []);
   useLayoutEffect(() => { align(pageRef.current); }, [align]);
-  // The visible month moved elsewhere (Today link, a selection in another month): jump to it.
   useLayoutEffect(() => { if (idx >= 0 && idx !== pageRef.current) { pageRef.current = idx; align(idx); } }, [idx, align]);
   useEffect(() => {
     const el = ref.current;
@@ -154,18 +142,18 @@ export function MonthPager({ date, onSelect, month, onMonth, plans, excluded, T,
   }, [months, onMonth]);
 
   return (
-    <div className="stack-sm">
-      <div className="pager-head">
-        <span className="strong">{MONTH_NAMES[month.m]} {month.y}</span>
-        <div className="row-sm" style={{ gap: 12 }}>
-          {date !== today && <button type="button" className="link" onClick={() => onSelect(today)}>Today</button>}
+    <div className="stack-sm" style={{ gap: 8 }}>
+      <div className="strip-head">
+        <span className="strip-title">{MONTH_LONG[month.m]} {month.y}</span>
+        <div className="hstack-sm">
+          {(date !== today || month.y !== monthOf(today).y || month.m !== monthOf(today).m) && <Button size="sm" variant="quiet" onClick={() => { onSelect(today); onMonth(monthOf(today)); }}>Today</Button>}
           {head}
         </div>
       </div>
       <div className="pager" ref={ref}>
         {months.map((mo) => (
           <div key={`${mo.y}-${mo.m}`} className="pager-page">
-            <MonthCells y={mo.y} m={mo.m} date={date} onSelect={onSelect} plans={plans} excluded={excluded} T={T} n={n} compact />
+            <MonthCells y={mo.y} m={mo.m} date={date} onSelect={onSelect} plans={plans} log={log} excluded={excluded} T={T} compact />
           </div>
         ))}
       </div>

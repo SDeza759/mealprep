@@ -1,33 +1,62 @@
 import { useState } from 'react';
 import { DAYS_NAMES } from '../core/index.js';
 import * as ops from '../core/planOps.js';
-import { Card, Chip, Stepper, Icon, cx } from '../ui/index.jsx';
+import { Chip, Stepper, Icon, Button, cx } from '../ui/index.jsx';
 import { useDayGroups, useUnits, useTargets } from './hooks.js';
-import { groupColor } from './common.js';
+import { SHORT } from './common.js';
 
-// The plan's shape, on the plan screen: which days share meals, meals a day, cook days, free days.
-// Collapsed, it says so in one line. Open, tap a weekday and pick what it does — no sheet.
-// Shape changes apply to what gets generated next; days already planned keep their meals.
+// Week setup — the plan's shape, on the plan screen: which days share meals (cook once, eat on
+// each), meals a day, the cook day for each group, free days. A 7-column bar shows it at a glance;
+// Edit turns the bar into a day picker with the choices for the picked day underneath. Changes
+// shape what gets generated next; days already planned keep their meals.
+
+// Runs of consecutive weekdays that belong to the same unit (or are free), for the bar.
+function segments(units, excluded) {
+  const keyOf = (d) => (excluded.includes(d) ? 'free' : (ops.unitForDay(units, d) || { key: `d${d}` }).key);
+  const out = [];
+  for (let d = 0; d < 7; d++) {
+    const k = keyOf(d);
+    const last = out[out.length - 1];
+    if (last && last.key === k) last.days.push(d); else out.push({ key: k, days: [d] });
+  }
+  return out.map((s) => ({ ...s, unit: s.key === 'free' ? null : ops.unitForDay(units, s.days[0]) }));
+}
+
+function Bar({ units, excluded, cookDays, pick }) {
+  const segs = segments(units, excluded);
+  return (
+    <div className="wk-bar">
+      {segs.map((s) => {
+        const len = s.days.length;
+        const name = len === 1 ? SHORT[s.days[0]] : `${SHORT[s.days[0]]}–${SHORT[s.days[len - 1]]}`;
+        const cook = s.unit ? cookDays[s.unit.lead] : null;
+        const hasCook = cook != null && cook !== '';
+        const sel = pick != null && s.days.includes(pick);
+        return (
+          <div key={s.days[0]} className={cx('wk-seg', !s.unit && 'free', sel && 'sel')} style={{ gridColumn: `${s.days[0] + 1} / span ${len}`, padding: len === 1 ? '6px 7px' : undefined }}
+            title={s.unit ? `${s.unit.days.length > 1 ? `${s.unit.name} share meals` : `${name} has its own plan`} · ${s.unit.meals} meals a day${hasCook ? ` · cooked on ${DAYS_NAMES[cook]}` : ''}` : `${name} free`}>
+            <span className="wk-seg-name">{name}</span>
+            {s.unit ? (
+              <span className="wk-seg-sub" style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                <Icon name="fuel" size={12} stroke={2} /><span className="num" style={{ fontSize: 13, color: 'var(--fg2)' }}>{s.unit.meals}</span>
+                {hasCook && len > 1 && <><span style={{ margin: '0 2px' }}>·</span><Icon name="pot" size={12} stroke={2} /><span>{SHORT[cook]}</span></>}
+              </span>
+            ) : <span className="wk-seg-sub">free</span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function DaysPanel() {
   const [dg, patch] = useDayGroups();
   const units = useUnits();
   const T = useTargets();
   const [open, setOpen] = useState(false);
-  const [pick, setPick] = useState(null);
+  const [pick, setPick] = useState(0);
   const byNum = (a, b) => a - b;
   const cookOf = (u) => (dg.cookDays[u.lead] != null && dg.cookDays[u.lead] !== '' ? Number(dg.cookDays[u.lead]) : null);
-
-  // One line: "Mon–Wed share meals · cook Sun  ·  Thu–Sat share meals · cook Wed  ·  Sun free  ·  2 meals a day".
-  const mealsSet = [...new Set(units.map((u) => u.meals))];
-  const mealsOf = (u) => (mealsSet.length > 1 ? ` · ${u.meals} meal${u.meals === 1 ? '' : 's'}` : '');
-  const groupsOnly = units.filter((u) => u.days.length > 1);
-  const singles = units.filter((u) => u.days.length === 1);
-  const parts = groupsOnly.map((u) => `${u.name} share meals${mealsOf(u)}${cookOf(u) != null ? ` · cook ${ops.SHORT_DAYS[cookOf(u)]}` : ''}`);
-  if (singles.length === units.length && !dg.excluded.length && mealsSet.length === 1) parts.push('Every day its own plan');
-  else if (singles.length) parts.push(`${singles.map((u) => u.name + mealsOf(u)).join(', ')} own plan${singles.length > 1 ? 's' : ''}`);
-  if (dg.excluded.length) parts.push(`${dg.excluded.map((d) => ops.SHORT_DAYS[d]).join(', ')} free`);
-  if (units.length && mealsSet.length === 1) parts.push(`${mealsSet[0]} meal${mealsSet[0] === 1 ? '' : 's'} a day`);
-  const summary = units.length ? parts.join('  ·  ') : 'Every day is free — nothing gets planned';
 
   const withoutDay = (groups, d) => groups.map((g) => g.filter((x) => x !== d)).filter((g) => g.length > 1);
   const setOwn = (d) => patch({ groups: withoutDay(dg.groups, d), excluded: dg.excluded.filter((x) => x !== d) });
@@ -50,68 +79,69 @@ export default function DaysPanel() {
     patch({ cookDays });
   };
 
+  const head = (
+    <div className="section-head" style={{ alignItems: 'center' }}>
+      <h2 className="eyebrow" style={{ margin: 0 }}>Week setup</h2>
+      {open
+        ? <Button size="sm" variant="plain" onClick={() => setOpen(false)}>Done</Button>
+        : <Button size="sm" variant="quiet" icon="edit" onClick={() => setOpen(true)}>Edit</Button>}
+    </div>
+  );
+
   if (!open) {
     return (
-      <div className="days-line">
-        <span className="small muted" style={{ minWidth: 0 }}>{summary}</span>
-        <button type="button" className="link nowrap" onClick={() => { setOpen(true); setPick(null); }}><Icon name="edit" size={14} stroke={2.25} />Edit days</button>
+      <div className="wk">
+        {head}
+        <button type="button" onClick={() => setOpen(true)} aria-label="Edit week setup" style={{ display: 'block', width: '100%' }}>
+          {units.length ? <Bar units={units} excluded={dg.excluded} cookDays={dg.cookDays} /> : <div className="small muted">Every day is free — nothing gets planned.</div>}
+        </button>
       </div>
     );
   }
 
-  const pickFree = pick != null && dg.excluded.includes(pick);
-  const pickUnit = pick != null && !pickFree ? ops.unitForDay(units, pick) : null;
+  const pickFree = dg.excluded.includes(pick);
+  const pickUnit = !pickFree ? ops.unitForDay(units, pick) : null;
   const strained = pickUnit ? ops.strainedUnits([pickUnit], T.calories).length > 0 : false;
+  const shared = pickUnit && pickUnit.days.length > 1;
 
   return (
-    <Card className="stack">
-      <div className="row between">
-        <div className="eyebrow">Days</div>
-        <button type="button" className="link" onClick={() => setOpen(false)}>Done</button>
+    <div className="wk group pad" style={{ gap: 12 }}>
+      {head}
+      <div className="wk-days" role="tablist" aria-label="Pick a day">
+        {[0, 1, 2, 3, 4, 5, 6].map((d) => (
+          <button key={d} type="button" role="tab" aria-selected={pick === d} className={cx('wk-day', pick === d && 'on')} onClick={() => setPick(d)}>{SHORT[d]}</button>
+        ))}
       </div>
-      <div className="week">
-        {[0, 1, 2, 3, 4, 5, 6].map((d) => {
-          const free = dg.excluded.includes(d);
-          const u = free ? null : ops.unitForDay(units, d);
-          return (
-            <button key={d} type="button" className={cx('day', pick === d && 'on')} onClick={() => setPick(pick === d ? null : d)} aria-pressed={pick === d} style={pick === d ? { borderColor: 'var(--accent)' } : undefined}>
-              <div className="eyebrow" style={{ fontSize: 10 }}>{ops.SHORT_DAYS[d]}</div>
-              <div className="num" style={{ fontSize: 16, color: free ? 'var(--dim)' : undefined }}>{free ? '–' : u ? u.meals : '·'}</div>
-              {free ? <div className="eyebrow" style={{ fontSize: 9, color: 'var(--dim)', letterSpacing: '0.08em' }}>free</div> : <div className="day-mark" style={{ '--c': groupColor(u ? u.groupIndex : -1) }} />}
-            </button>
-          );
-        })}
-      </div>
-      {pick == null ? (
-        <div className="small muted">Tap a day to change who it shares meals with, how many meals it gets, or make it a free day. The number on each day is its meals a day.</div>
-      ) : (
-        <div className="stack-sm" style={{ gap: 10 }}>
-          <div className="small"><span className="strong">{DAYS_NAMES[pick]}</span> <span className="muted">shares meals with</span></div>
-          <div className="row-sm wrap">
-            <Chip on={!pickFree && !!pickUnit && pickUnit.days.length === 1} onClick={() => setOwn(pick)}>Nobody · own plan</Chip>
-            {units.filter((u) => u.days.length > 1 && u.days.includes(pick)).map((u) => <Chip key={u.key} on hi onClick={() => {}}>{u.name}</Chip>)}
-            {units.filter((u) => !u.days.includes(pick)).map((u) => <Chip key={u.key} on={false} onClick={() => join(pick, u)}>{u.name}</Chip>)}
+      <Bar units={units} excluded={dg.excluded} cookDays={dg.cookDays} pick={pick} />
+      <div className="wk-edit">
+        <div className="stack-sm">
+          <div className="strong" style={{ fontSize: 16 }}>{DAYS_NAMES[pick]}</div>
+          <div className="small muted">Shares meals with</div>
+          <div className="hstack-sm wrap">
+            <Chip on={!pickFree && !shared} onClick={() => setOwn(pick)}>No other day</Chip>
+            {units.filter((u) => u.days.length > 1 && u.days.includes(pick)).map((u) => <Chip key={u.key} on>{u.name}</Chip>)}
+            {units.filter((u) => !u.days.includes(pick)).map((u) => <Chip key={u.key} onClick={() => join(pick, u)}>{u.name}</Chip>)}
             <Chip on={pickFree} onClick={() => setFree(pick)}>Free day</Chip>
           </div>
-          {pickUnit && (
-            <div className="row wrap" style={{ gap: 16 }}>
-              <label className="row-sm small muted">
-                <span>Meals a day{pickUnit.days.length > 1 ? ` for ${pickUnit.name}` : ''}</span>
-                <Stepper value={pickUnit.meals} onChange={(v) => setMeals(pickUnit, v)} min={ops.MIN_MEALS} max={ops.MAX_MEALS} ariaLabel="Meals a day" />
-              </label>
-              <label className="row-sm small muted">
-                <span>Cook on</span>
-                <select className="input" style={{ width: 130, height: 36 }} value={cookOf(pickUnit) ?? ''} onChange={(e) => setCook(pickUnit, e.target.value)} aria-label={`Cook day for ${pickUnit.name}`}>
-                  <option value="">—</option>
-                  {DAYS_NAMES.map((nm, i) => <option key={i} value={i}>{nm}</option>)}
-                </select>
-              </label>
-            </div>
-          )}
-          {strained && <div className="small" style={{ color: 'var(--warn)' }}>About {Math.round(T.calories / pickUnit.meals)} kcal per meal — a lot for one sitting; those days may land off-target.</div>}
         </div>
-      )}
-      <div className="small muted">Grouped days share one plan — same meals, same amounts — so you cook once. Changes shape what you generate next; days already planned keep their meals.</div>
-    </Card>
+        {pickUnit && (
+          <>
+            <div className="wk-opt">
+              <div className="stack-xs"><span className="strong">Meals a day</span>{shared && <span className="small muted">For {pickUnit.name}</span>}</div>
+              <Stepper value={pickUnit.meals} onChange={(v) => setMeals(pickUnit, v)} min={ops.MIN_MEALS} max={ops.MAX_MEALS} unit="meals" unitOne="meal" ariaLabel="Meals a day" />
+            </div>
+            <div className="wk-opt">
+              <div className="stack-xs"><span className="strong">Cook day</span><span className="small muted">When you batch-cook {shared ? `${pickUnit.name}'s` : `${DAYS_NAMES[pick]}'s`} meals</span></div>
+              <select className="input sm" style={{ width: 140 }} value={cookOf(pickUnit) ?? ''} onChange={(e) => setCook(pickUnit, e.target.value)} aria-label={`Cook day for ${pickUnit.name}`}>
+                <option value="">None</option>
+                {DAYS_NAMES.map((nm, i) => <option key={i} value={i}>{nm}</option>)}
+              </select>
+            </div>
+          </>
+        )}
+        {strained && <div className="callout warn"><Icon name="alert" size={16} style={{ color: 'var(--warn)' }} />About {Math.round(T.calories / pickUnit.meals)} kcal a meal is a lot for one sitting — these days may land off target.</div>}
+        <div className="note" style={{ padding: 0 }}>Days that share meals get the same plan, so you cook once. Changes apply to the next plan you generate.</div>
+      </div>
+    </div>
   );
 }

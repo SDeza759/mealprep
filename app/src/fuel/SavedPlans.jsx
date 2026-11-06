@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Sheet, Button, Icon, useToast } from '../ui/index.jsx';
+import { Sheet, Button, Group, Row, IconButton, Empty, useToast } from '../ui/index.jsx';
 import { useWeekPlan, useSavedPlans, useSettings, useTargets, emptyWeek } from './hooks.js';
 import { densify } from '../core/planOps.js';
+import { fmtDayDate } from './common.js';
+import { parseIso, addDaysIso } from './dates.js';
 
-// Saved plans: snapshot the current week under a name, load one back later. Loading restores the
-// plan's targets too (calories + macro split) so the week re-solves against what it was built for.
+// Saved plans: snapshot a calendar week under a name, load one back into a week later. Loading
+// restores the plan's targets too, so the week re-solves against what it was built for.
 export default function SavedPlans({ open, onClose, weekStart }) {
   const [planDoc, setPlanDoc] = useWeekPlan(weekStart);
   const [saved, setSaved] = useSavedPlans();
@@ -12,10 +14,12 @@ export default function SavedPlans({ open, onClose, weekStart }) {
   const T = useTargets();
   const toast = useToast();
   const [name, setName] = useState('');
+  const weekName = `${fmtDayDate(parseIso(weekStart))} – ${fmtDayDate(parseIso(addDaysIso(weekStart, 6)))}`;
+  const hasMeals = !!planDoc && planDoc.days.some((d) => d && d.meals.length);
 
   const save = () => {
     const n = name.trim();
-    if (!planDoc || !n) return;
+    if (!hasMeals || !n) return;
     const entry = {
       name: n, date: new Date().toLocaleDateString(),
       calories: settings.targets.calories, carbPct: settings.targets.carbPct, proteinPct: settings.targets.proteinPct, fatPct: settings.targets.fatPct,
@@ -23,36 +27,42 @@ export default function SavedPlans({ open, onClose, weekStart }) {
     };
     setSaved([entry, ...saved.filter((p) => p.name !== n)]);
     setName('');
-    toast(`Saved "${n}".`, { kind: 'ok' });
+    toast(`Saved “${n}”.`, { kind: 'ok' });
   };
   const load = (entry) => {
     patch({ targets: { calories: entry.calories, carbPct: entry.carbPct, proteinPct: entry.proteinPct, fatPct: entry.fatPct } });
     setPlanDoc(emptyWeek(weekStart, T, { days: densify(entry.plan || []), groups: entry.planGroups || {}, tags: entry.tags || {} }));
-    toast(`Loaded "${entry.name}".`, { kind: 'ok' });
+    toast(`Loaded “${entry.name}” into ${weekName}.`, { kind: 'ok' });
     onClose();
   };
   const del = (n) => setSaved(saved.filter((p) => p.name !== n));
 
   return (
-    <Sheet open={open} onClose={onClose} title="Saved plans" subtitle="Snapshots of a week you want back later — loading one fills the week you are looking at">
-      {planDoc && (
-        <div className="row-sm">
-          <input className="input" placeholder="Name this week…" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} />
-          <Button variant="primary" onClick={save} disabled={!name.trim()}>Save</Button>
-        </div>
-      )}
-      <div className="list">
-        {saved.map((sp) => (
-          <div key={sp.name} className="item">
-            <div className="grow stack-sm" style={{ gap: 2 }}>
-              <div className="item-name">{sp.name}</div>
-              <div className="small muted">{sp.date} · {sp.calories} kcal · {sp.carbPct}/{sp.proteinPct}/{sp.fatPct}</div>
-            </div>
-            <Button size="sm" onClick={() => load(sp)}>Load</Button>
-            <button type="button" className="icon-btn sm muted" aria-label={`Delete ${sp.name}`} onClick={() => del(sp.name)}><Icon name="trash" size={16} /></button>
+    <Sheet open={open} onClose={onClose} title="Saved plans" subtitle={`Save the week of ${weekName}, or load a saved one into it`}>
+      <div className="section">
+        <div className="section-head"><span className="eyebrow">Save this week</span></div>
+        {hasMeals ? (
+          <div className="hstack-sm">
+            <input className="input" placeholder="Name it — e.g. “Cut week 1”" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} />
+            <Button variant="primary" onClick={save} disabled={!name.trim()}>Save</Button>
           </div>
-        ))}
-        {saved.length === 0 && <div className="empty">No saved plans yet.</div>}
+        ) : <div className="small muted">Nothing planned in {weekName} yet.</div>}
+      </div>
+      <div className="section">
+        <div className="section-head"><span className="eyebrow">Saved</span></div>
+        {saved.length ? (
+          <Group>
+            {saved.map((sp) => (
+              <Row key={sp.name} title={sp.name} sub={`${sp.calories} kcal · ${sp.carbPct}/${sp.proteinPct}/${sp.fatPct} C/P/F · saved ${sp.date}`}
+                trailing={(
+                  <>
+                    <Button size="sm" onClick={() => load(sp)}>Load</Button>
+                    <IconButton icon="trash" size="sm" label={`Delete ${sp.name}`} onClick={() => del(sp.name)} />
+                  </>
+                )} />
+            ))}
+          </Group>
+        ) : <Group><Empty icon="bookmark" title="No saved plans">Save a week you liked to reuse it later. Loading one replaces the week it goes into.</Empty></Group>}
       </div>
     </Sheet>
   );

@@ -3,7 +3,8 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { readAll, write, remove, wipe } from './db.js';
 import { migrateLegacy } from './migrate.js';
-import { isoDate, mondayOf } from '../fuel/dates.js';
+import { isoDate, mondayOf, addDaysIso } from '../fuel/dates.js';
+import { migrateEatenMarks } from '../fuel/log.js';
 
 const docs = new Map();
 const listeners = new Set();
@@ -56,6 +57,16 @@ export function normalizeDocs() {
     emit();
     write('plans', plans).catch(() => {});
     remove('plan').catch(() => {});
+  }
+  // • eaten marks on the week plans (`eaten {"di-mi": true}`) → snapshots in the `log` document, so
+  //   history no longer depends on the plan staying unchanged.
+  const moved = migrateEatenMarks(docs.get('plans'), docs.get('log'), addDaysIso);
+  if (moved) {
+    docs.set('log', moved.log);
+    docs.set('plans', moved.plans);
+    emit();
+    write('log', moved.log).catch(() => {});
+    write('plans', moved.plans).catch(() => {});
   }
 }
 

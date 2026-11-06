@@ -1,11 +1,11 @@
 // React bindings for settings, day groups, the per-week plans and their actions.
 import { useCallback, useMemo } from 'react';
-import { useDoc } from '../store/store.js';
-import { DEFAULT_SETTINGS, DEFAULT_DAYGROUPS, DEFAULT_MAP, DEFAULT_LIST, DEFAULT_STATS, DEFAULT_PLANS } from '../store/defaults.js';
+import { useDoc, getDoc, setDoc } from '../store/store.js';
+import { DEFAULT_SETTINGS, DEFAULT_DAYGROUPS, DEFAULT_MAP, DEFAULT_LIST, DEFAULT_STATS, DEFAULT_PLANS, DEFAULT_LOG } from '../store/defaults.js';
 import { useToast } from '../ui/index.jsx';
 import * as ops from '../core/planOps.js';
-import { DAYS_NAMES, round1 } from '../core/index.js';
-import { isoDate, todayIso, addDaysIso, weekStartOf, weekdayIndex } from './dates.js';
+import { todayIso, addDaysIso, weekStartOf, weekdayIndex } from './dates.js';
+import { slotEntry, toggleEntry } from './log.js';
 
 export { isoDate, mondayOf, todayIndex } from './dates.js';
 
@@ -41,6 +41,15 @@ export function useOverrides() { return useDoc('overrides', DEFAULT_MAP)[0]; }
 export function useSavedPlans() { return useDoc('savedPlans', DEFAULT_LIST); }
 export function useStats() { return useDoc('stats', DEFAULT_STATS); }
 
+// The eaten log (see log.js). `uncheck(iso, key)` drops one entry — used for checked meals that are
+// no longer in the plan.
+export function useLog() { return useDoc('log', DEFAULT_LOG)[0]; }
+export function uncheckLogged(iso, key) {
+  const log = getDoc('log', DEFAULT_LOG);
+  if (!log.days || !log.days[iso] || !log.days[iso][key]) return;
+  setDoc('log', toggleEntry(log, iso, key, null));
+}
+
 export function useFavorites() {
   const [favs, set] = useDoc('favorites', DEFAULT_MAP);
   const toggle = useCallback((name) => {
@@ -73,69 +82,6 @@ export function emptyWeek(weekStart, T, extra = {}) {
   return { days: Array(7).fill(null), groups: {}, eaten: {}, servings: {}, tags: {}, createdAt: new Date().toISOString(), weekStart, targets: T, ...extra };
 }
 
-// Record every ticked meal across the given weeks as one stats entry (the old app's "Log Meals").
-export function recordEatenMeals(stats, weeks, T) {
-  const now = new Date();
-  const dateStr = isoDate(now);
-  const meals = [];
-  const totals = { calories: 0, carbs: 0, protein: 0, fat: 0 };
-  let daysWithMeals = 0;
-  const ingredientGrams = {};
-  const cuisines = {};
-  weeks.forEach((week) => week.days.forEach((day, di) => {
-    if (!day) return;
-    let dayAte = false;
-    day.meals.forEach((meal, mi) => {
-      if (!week.eaten[`${di}-${mi}`]) return;
-      dayAte = true;
-      meals.push({ recipe: meal.name, cuisine: meal.cuisine, day: DAYS_NAMES[di], date: week.weekStart ? addDaysIso(week.weekStart, di) : undefined, calories: round1(meal.totalMacros.calories), carbs: round1(meal.totalMacros.carbs), protein: round1(meal.totalMacros.protein), fat: round1(meal.totalMacros.fat) });
-      cuisines[meal.cuisine] = (cuisines[meal.cuisine] || 0) + 1;
-      meal.ingredients.forEach((ing) => { if (!ing.isSpice) ingredientGrams[ing.name] = (ingredientGrams[ing.name] || 0) + ing.grams; });
-      totals.calories += meal.totalMacros.calories; totals.carbs += meal.totalMacros.carbs;
-      totals.protein += meal.totalMacros.protein; totals.fat += meal.totalMacros.fat;
-    });
-    if (dayAte) daysWithMeals++;
-  }));
-  if (meals.length === 0) return null;
-  const n = Math.max(daysWithMeals, 1);
-  const avg = { calories: round1(totals.calories / n), carbs: round1(totals.carbs / n), protein: round1(totals.protein / n), fat: round1(totals.fat / n) };
-  const score = (v, t) => Math.max(0, 100 - Math.abs((v / t) * 100 - 100) * 3);
-  const macroScore = (score(avg.calories, T.calories) + score(avg.carbs, T.carbGrams) + score(avg.protein, T.proteinGrams) + score(avg.fat, T.fatGrams)) / 4;
-  const varietyS = Math.min(20, Object.keys(cuisines).length * 4);
-  const entry = {
-    id: `${dateStr}-${now.getTime()}`, date: dateStr,
-    targets: { calories: T.calories, carbs: T.carbGrams, protein: T.proteinGrams, fat: T.fatGrams },
-    avgDaily: avg, daysWithMeals, meals, cuisines, ingredientGrams,
-    consistencyScore: Math.round(Math.min(100, macroScore * 0.8 + varietyS)), totalMeals: meals.length,
-  };
-  return { ...stats, plans: [...(stats.plans || []), entry] };
-}
-
-// Ticked meals across every week, and the action that logs them all and clears the ticks.
-export function useLogEaten() {
-  const [plans, setPlans] = usePlansDoc();
-  const [, setStats] = useStats();
-  const T = useTargets();
-  const toast = useToast();
-  const count = useMemo(() => Object.values(plans.weeks || {}).reduce((n, w) => n + Object.keys(w.eaten || {}).length, 0), [plans]);
-  const logEaten = useCallback(() => {
-    let logged = 0;
-    setPlans((prev) => {
-      const weeks = Object.values((prev && prev.weeks) || {});
-      const ticked = weeks.reduce((n, w) => n + Object.keys(w.eaten || {}).length, 0);
-      if (!ticked) return prev;
-      setStats((stats) => recordEatenMeals(stats, weeks, T) || stats);
-      logged = ticked;
-      const cleared = {};
-      Object.entries(prev.weeks).forEach(([k, w]) => { cleared[k] = { ...w, eaten: {} }; });
-      return { ...prev, weeks: cleared };
-    });
-    if (logged) toast(`Logged ${logged} meal${logged === 1 ? '' : 's'}.`, { kind: 'ok' });
-    else toast('Tick the meals you ate first.', { kind: 'warn' });
-  }, [setPlans, setStats, T, toast]);
-  return { count, logEaten };
-}
-
 // Actions on one week's plan. Every edit goes through planOps, then setWeek.
 // Plan actions for any week: `actionsFor(weekStart)` returns the same set usePlanActions() does,
 // bound to that week — the desktop list spans week documents, so each row binds its own.
@@ -157,11 +103,11 @@ export function usePlanActionsFor() {
     });
     const warnZone = (zone, context) => {
       if (zone.ok) return;
-      toast(`${context} the day is outside the 95–105% zone: ${ops.zoneText(zone)}. Swap again or regenerate.`, { kind: 'warn' });
+      toast(`${context} the day is off target — ${ops.zoneText(zone)}. Try another swap or regenerate it.`, { kind: 'warn' });
     };
 
     const regenerate = (selection) => {
-      if (!T.pctValid) { toast('Macro percentages must add up to 100%.', { kind: 'warn' }); return; }
+      if (!T.pctValid) { toast('Your macro split must add up to 100% — fix it in Settings › Targets.', { kind: 'warn' }); return; }
       setWeek((prev) => {
         const base = prev || emptyWeek(weekStart, T);
         const r = ops.regenerateDays({ days: base.days, planGroups: base.groups, selection, T, overrides, groups: dg.groups, excluded: dg.excluded, mealCounts: dg.mealCounts, gen: Date.now() });
@@ -204,17 +150,16 @@ export function usePlanActionsFor() {
         r.members.forEach((d) => { delete eaten[`${d}-${r.shakeSlot}`]; });
         return { ...prev, days: r.days, eaten };
       });
-      if (result && !result.zone.ok) toast(`Shake removed. Without it the day is off-zone: ${ops.zoneText(result.zone)} — that's the trade-off. Regenerating the day re-enables shakes.`, { kind: 'warn' });
+      if (result && !result.zone.ok) toast(`Shake removed. The day is now off target — ${ops.zoneText(result.zone)}. Regenerating brings the shake back.`, { kind: 'warn' });
     };
 
+    // Eaten checks go to the log as a snapshot of the meal, keyed by date + recipe — not onto the
+    // plan — so editing the plan later never changes what was eaten. Slot meals.length = the shake.
     const toggleEaten = (di, mi) => {
-      setWeek((prev) => {
-        if (!prev) return prev;
-        const key = `${di}-${mi}`;
-        const eaten = { ...prev.eaten };
-        if (eaten[key]) delete eaten[key]; else eaten[key] = true;
-        return { ...prev, eaten };
-      });
+      const week = (getDoc('plans', DEFAULT_PLANS).weeks || {})[weekStart];
+      const e = slotEntry(week && week.days && week.days[di], mi);
+      if (!e) return;
+      setDoc('log', toggleEntry(getDoc('log', DEFAULT_LOG), addDaysIso(weekStart, di), e.key, e.snap));
     };
 
     // Servings are per day only (not group-aware): they scale the grocery list, nothing else.
@@ -301,8 +246,8 @@ export function useRangeActions() {
     return count;
   }, [plans, dg]);
 
-  const generateRange = useCallback((fromIso, n) => {
-    if (!T.pctValid) { toast('Macro percentages must add up to 100% — fix them in Settings › Targets.', { kind: 'warn' }); return false; }
+  const generateRange = useCallback((fromIso, n, { keepDays = false } = {}) => {
+    if (!T.pctValid) { toast('Your macro split must add up to 100% — fix it in Settings › Targets.', { kind: 'warn' }); return false; }
     const gen = Date.now();
     const seedNames = {};
     let any = false;
@@ -320,14 +265,18 @@ export function useRangeActions() {
       return { ...prev, weeks };
     });
     if (!any) { toast('Every day in that range is a free day — nothing to plan.', { kind: 'warn' }); return false; }
-    if (n !== settings.planDays) patchSettings({ planDays: n });
+    if (!keepDays && n !== settings.planDays) patchSettings({ planDays: n });
     return true;
   }, [T, dg, overrides, setPlans, settings.planDays, patchSettings, toast]);
 
   // Repeat the last plan: each day in the window copies the most recent earlier day with the same
   // weekday that has meals (up to eight weeks back). Eaten marks and servings start fresh.
   const copyPattern = useCallback((fromIso, n) => {
-    const gen = Date.now();
+    // Days copied from the same earlier plan (same source week and group) share a generation, so they
+    // stay one plan; days copied from different plans never get joined by group edits.
+    const base = Date.now();
+    const gens = {};
+    const genFor = (k) => { if (!(k in gens)) gens[k] = base + Object.keys(gens).length; return gens[k]; };
     let copied = 0;
     setPlans((prev) => {
       const weeks = { ...((prev && prev.weeks) || {}) };
@@ -336,11 +285,11 @@ export function useRangeActions() {
         const wd = weekdayIndex(iso);
         if (dg.excluded.includes(wd)) continue;
         const ws = weekStartOf(iso);
-        let src = null, srcWeek = null;
+        let src = null, srcWeek = null, srcWs = null;
         for (let back = 1; back <= 8 && !src; back++) {
           const sws = addDaysIso(ws, -7 * back);
           const w = weeks[sws];
-          if (w && w.days[wd] && w.days[wd].meals.length) { src = w.days[wd]; srcWeek = w; }
+          if (w && w.days[wd] && w.days[wd].meals.length) { src = w.days[wd]; srcWeek = w; srcWs = sws; }
         }
         if (!src) continue;
         const cur = weeks[ws] || emptyWeek(ws, T);
@@ -348,6 +297,8 @@ export function useRangeActions() {
         days[wd] = { ...JSON.parse(JSON.stringify(src)), day: wd };
         const gi = ops.findDayGroup(dg.groups, wd);
         const groups = { ...(cur.groups || {}) };
+        const se = srcWeek.groups && srcWeek.groups[wd];
+        const gen = genFor(`${srcWs}:${se ? `${se.groupIndex}:${se.gen || ''}` : `own${wd}`}`);
         if (gi !== -1) groups[wd] = { groupIndex: gi, gen }; else delete groups[wd];
         const tags = ops.dropDayKeys(cur.tags, [wd]);
         Object.keys(srcWeek.tags || {}).forEach((k) => { if (k.startsWith(`${wd}-`)) tags[k] = srcWeek.tags[k]; });

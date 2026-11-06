@@ -46,6 +46,22 @@ const PATHS = {
   flame: <path d="M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 1-9z" />,
   sleep: <path d="M4 10h5l-5 6h5M13 4h4l-4 5h4M16 14a5 5 0 1 0 5 5" />,
   steps: <path d="M8 3c2 0 3 2 3 5s-1 4-3 4-3-1-3-4 1-5 3-5zM8 14c2 0 3 1 3 3s-1 4-3 4-3-2-3-4 1-3 3-3M16 6c2 0 3 2 3 5s-1 4-3 4-3-1-3-4 1-5 3-5z" />,
+  xCircle: <><circle cx="12" cy="12" r="9" fill="currentColor" stroke="none" opacity="0.35" /><path d="M9 9l6 6M15 9l-6 6" /></>,
+  share: <><path d="M12 3v12M12 3L8 7M12 3l4 4" /><path d="M7 10H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-1" /></>,
+  arrowRight: <path d="M5 12h14M13 6l6 6-6 6" />,
+  arrowLeft: <path d="M19 12H5M11 6l-6 6 6 6" />,
+  grid: <><rect x="3" y="4" width="18" height="17" rx="3" /><path d="M3 10h18M3 15.5h18M9 10v11M15 10v11" /></>,
+  rows: <path d="M4 6h16M4 12h16M4 18h16" />,
+  repeat: <><path d="M17 2l4 4-4 4" /><path d="M3 11V9a3 3 0 0 1 3-3h15" /><path d="M7 22l-4-4 4-4" /><path d="M21 13v2a3 3 0 0 1-3 3H3" /></>,
+  chart: <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />,
+  leaf: <path d="M5 19c0-9 6-14 15-14 0 9-5 15-14 15M5 19l7-7" />,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  sliders: <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4" />,
+  dumbbell: <path d="M6 8v8M18 8v8M3 10v4M21 10v4M6 12h12" />,
+  scale2: <><rect x="3" y="3" width="18" height="18" rx="4" /><path d="M8 9a5 5 0 0 1 8 0l-3 3" /></>,
+  play: <path d="M7 4l13 8-13 8z" />,
+  pause: <path d="M8 5v14M16 5v14" />,
+  undo: <path d="M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" />,
 };
 
 export default function Icon({ name, size = 22, stroke = 1.75, className, style, fill = false }) {

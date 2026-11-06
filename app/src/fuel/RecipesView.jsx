@@ -1,111 +1,116 @@
 import { useMemo, useState } from 'react';
-import { RECIPES, RECIPE_COOKING_DATA, DEFAULT_MACROS_PER100, getCategory, round1 } from '../core/index.js';
+import { RECIPES, RECIPE_COOKING_DATA, DEFAULT_MACROS_PER100, getCategory } from '../core/index.js';
 import { fmtInt } from '../core/display.js';
-import { Card, Search, Sheet, Tag, Icon, Chip, Button, Seg, cx } from '../ui/index.jsx';
-import { useFavorites } from './hooks.js';
-import { macroLine } from './common.js';
+import { Search, Sheet, Chip, IconButton, Group, Row, Section, Empty, Icon, useIsDesktop } from '../ui/index.jsx';
+import { useFavorites, useSettings } from './hooks.js';
+import { MacroTiles, Ingredients, Steps } from './MealDetailSheet.jsx';
+import { plural } from './common.js';
+import { MacroLine, Kcal } from './bits.jsx';
 
-const CUISINES = ['All', ...new Set(RECIPES.map((r) => r.cuisine))].sort((a, b) => (a === 'All' ? -1 : b === 'All' ? 1 : a.localeCompare(b)));
+const CUISINES = [...new Set(RECIPES.map((r) => r.cuisine))].sort((a, b) => a.localeCompare(b));
 
 function RecipeSheet({ recipe, onClose, favorites, toggleFav }) {
+  const [settings] = useSettings();
   if (!recipe) return null;
   const cook = RECIPE_COOKING_DATA[recipe.name];
-  const main = recipe.ingredients.filter((i) => !i.isSpice);
-  const spices = recipe.ingredients.filter((i) => i.isSpice);
   const isFav = !!favorites[recipe.name];
   return (
-    <Sheet open onClose={onClose} title={recipe.name} subtitle={`${recipe.cuisine} · ${recipe.servingSize} · ${recipe.tags.join(', ')}`}
-      headRight={<button type="button" className={cx('icon-btn sm', isFav ? 'accent' : 'muted')} aria-label="Favorite" onClick={() => toggleFav(recipe.name)}><Icon name="star" size={18} fill={isFav} /></button>}
-      footer={<div className="small muted">As written — the solver scales every ingredient 0.5–3× to hit the day's targets.</div>}>
-      <div className="row baseline" style={{ gap: 8 }}>
-        <div className="num" style={{ fontSize: 26 }}>{fmtInt(recipe.totalMacros.calories)} <span className="eyebrow">kcal</span></div>
-        <div className="small muted">{macroLine(recipe.totalMacros, { kcal: false })}</div>
+    <Sheet open onClose={onClose} title={recipe.name} subtitle={[recipe.cuisine, recipe.servingSize, cook && `${cook.prepTime} prep · ${cook.cookTime} cook`].filter(Boolean).join(' · ')}
+      headRight={<IconButton icon="star" size="sm" filled on={isFav} label={isFav ? 'Remove from favorites' : 'Add to favorites'} onClick={() => toggleFav(recipe.name)} />}>
+      <div className="stack-sm">
+        <MacroTiles m={recipe.totalMacros} />
+        <div className="note" style={{ padding: 0 }}>As written. In a plan, amounts are scaled to fit the day's targets.</div>
       </div>
-      {cook && <div className="small muted">Prep {cook.prepTime} · Cook {cook.cookTime}</div>}
-      <table className="ing-table">
-        <thead><tr><th>Ingredient</th><th>g</th><th>kcal</th><th>C</th><th>P</th><th>F</th></tr></thead>
-        <tbody>
-          {main.map((ing, i) => <tr key={i}><td>{ing.name}</td><td>{Math.round(ing.grams)}</td><td>{round1(ing.calories)}</td><td>{round1(ing.carbs)}</td><td>{round1(ing.protein)}</td><td>{round1(ing.fat)}</td></tr>)}
-          {spices.length > 0 && <tr><td colSpan={6} className="muted">{spices.map((s) => s.name).join(', ')}</td></tr>}
-        </tbody>
-      </table>
-      {recipe.variants && <div className="small"><span className="muted">Variants: </span>{recipe.variants.map((v) => v.label).join(', ')}</div>}
-      {cook && cook.steps && <ol className="steps small">{cook.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>}
+      {recipe.variants && <div className="small"><span className="muted">Comes in </span>{recipe.variants.map((v) => v.label).join(', ')}</div>}
+      <Section label="Ingredients"><Ingredients ingredients={recipe.ingredients} units={settings.units} /></Section>
+      <Section label="Steps"><Steps cook={cook} /></Section>
     </Sheet>
   );
 }
 
-function IngredientsTable() {
+function IngredientsSheet({ onClose }) {
   const [q, setQ] = useState('');
   const names = useMemo(() => Object.keys(DEFAULT_MACROS_PER100).sort(), []);
   const s = q.trim().toLowerCase();
   const filtered = names.filter((n) => !s || n.toLowerCase().includes(s) || getCategory(n).toLowerCase().includes(s));
   return (
-    <>
+    <Sheet open onClose={onClose} title="Ingredients" subtitle={`Nutrition per 100 g · ${plural(names.length, 'ingredient')}`}>
       <Search value={q} onChange={setQ} placeholder="Search ingredients or aisles" />
-      <div className="small muted">Per 100 g · {filtered.length} ingredients</div>
-      <Card pad={false} style={{ padding: '4px 16px' }}>
-        <table className="ing-table">
-          <thead><tr><th>Ingredient</th><th>kcal</th><th>C</th><th>P</th><th>F</th></tr></thead>
-          <tbody>
-            {filtered.map((n) => { const d = DEFAULT_MACROS_PER100[n]; return <tr key={n}><td>{n}<div className="small muted">{getCategory(n)}</div></td><td>{d.calories}</td><td>{d.carbs}</td><td>{d.protein}</td><td>{d.fat}</td></tr>; })}
-          </tbody>
-        </table>
-      </Card>
-    </>
+      <table className="ing-table">
+        <thead><tr><th>Ingredient</th><th>kcal</th><th>C</th><th>P</th><th>F</th></tr></thead>
+        <tbody>
+          {filtered.map((n) => { const d = DEFAULT_MACROS_PER100[n]; return <tr key={n}><td>{n}<div className="tiny muted">{getCategory(n)}</div></td><td>{d.calories}</td><td>{d.carbs}</td><td>{d.protein}</td><td>{d.fat}</td></tr>; })}
+        </tbody>
+      </table>
+      {filtered.length === 0 && <Empty icon="search" title="No matches" />}
+    </Sheet>
   );
 }
 
 export default function RecipesView() {
+  const desktop = useIsDesktop();
   const [q, setQ] = useState('');
-  const [cuisine, setCuisine] = useState('All');
-  const [favOnly, setFavOnly] = useState(false);
-  const [mode, setMode] = useState('recipes');
+  const [filter, setFilter] = useState('all'); // 'all' | 'fav' | a cuisine
   const [open, setOpen] = useState(null);
+  const [ingOpen, setIngOpen] = useState(false);
   const [favorites, toggleFav] = useFavorites();
+  const favCount = Object.keys(favorites).filter((k) => favorites[k]).length;
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
     return RECIPES.filter((r) => {
-      const ms = !s || r.name.toLowerCase().includes(s) || r.ingredients.some((i) => i.name.toLowerCase().includes(s));
-      return ms && (cuisine === 'All' || r.cuisine === cuisine) && (!favOnly || favorites[r.name]);
-    });
-  }, [q, cuisine, favOnly, favorites]);
-  const favCount = Object.keys(favorites).length;
+      const ms = !s || r.name.toLowerCase().includes(s) || r.cuisine.toLowerCase().includes(s) || r.ingredients.some((i) => i.name.toLowerCase().includes(s));
+      const mf = filter === 'all' || (filter === 'fav' ? !!favorites[r.name] : r.cuisine === filter);
+      return ms && mf;
+    }).sort((a, b) => a.name.localeCompare(b.name));
+  }, [q, filter, favorites]);
+
+  const star = (r) => {
+    const isFav = !!favorites[r.name];
+    return <IconButton icon="star" size="sm" on={isFav} label={isFav ? `Remove ${r.name} from favorites` : `Add ${r.name} to favorites`} onClick={(e) => { e.stopPropagation(); toggleFav(r.name); }} />;
+  };
+  const meta = (r, protein = true) => {
+    const cook = RECIPE_COOKING_DATA[r.name];
+    return [r.cuisine, protein && `${Math.round(r.totalMacros.protein)} g protein`, cook && cook.cookTime].filter(Boolean).join(' · ');
+  };
 
   return (
     <>
-      <Seg value={mode} onChange={setMode} options={[{ value: 'recipes', label: `Recipes · ${RECIPES.length}` }, { value: 'ingredients', label: 'Ingredients' }]} />
-      {mode === 'ingredients' ? <IngredientsTable /> : (
-        <>
-          <Search value={q} onChange={setQ} placeholder="Search recipes or ingredients" />
-          <div className="row-sm">
-            <select className="input" value={cuisine} onChange={(e) => setCuisine(e.target.value)} aria-label="Cuisine" style={{ flex: 1 }}>
-              {CUISINES.map((c) => <option key={c} value={c}>{c === 'All' ? 'All cuisines' : c}</option>)}
-            </select>
-            <Chip on={favOnly} hi={favOnly} icon="star" onClick={() => setFavOnly(!favOnly)}>Favorites{favCount ? ` · ${favCount}` : ''}</Chip>
-          </div>
-          <div className="small muted">{filtered.length} recipe{filtered.length === 1 ? '' : 's'}</div>
-          <div className="stack">
-            {filtered.map((r) => {
-              const isFav = !!favorites[r.name];
-              const main = r.ingredients.filter((i) => !i.isSpice);
-              return (
-                <Card key={r.name} className="stack-sm" role="button" tabIndex={0} onClick={() => setOpen(r)} onKeyDown={(e) => { if (e.key === 'Enter') setOpen(r); }} style={{ cursor: 'pointer', gap: 6 }}>
-                  <div className="row top">
-                    <div className="grow row-sm wrap" style={{ gap: 6 }}><span className="meal-name">{r.name}</span><Tag>{r.cuisine}</Tag></div>
-                    <button type="button" className={cx('icon-btn sm', isFav ? 'accent' : 'muted')} style={{ border: 0, background: 'none' }} aria-label={isFav ? 'Unfavorite' : 'Favorite'} onClick={(e) => { e.stopPropagation(); toggleFav(r.name); }}><Icon name="star" size={18} fill={isFav} /></button>
-                  </div>
-                  <div className="small muted ellipsis">{main.map((i) => i.name).join(', ')}</div>
-                  <div className="small">{macroLine(r.totalMacros)}</div>
-                </Card>
-              );
-            })}
-            {filtered.length === 0 && <Card><div className="empty">No recipes match.</div></Card>}
-          </div>
-        </>
+      <Search value={q} onChange={setQ} placeholder="Search recipes, cuisines, ingredients" />
+      <div className="chips" role="toolbar" aria-label="Filter recipes">
+        <Chip on={filter === 'all'} onClick={() => setFilter('all')}>All</Chip>
+        <Chip on={filter === 'fav'} icon="star" onClick={() => setFilter(filter === 'fav' ? 'all' : 'fav')}>Favorites{favCount ? ` ${favCount}` : ''}</Chip>
+        {CUISINES.map((c) => <Chip key={c} on={filter === c} onClick={() => setFilter(filter === c ? 'all' : c)}>{c}</Chip>)}
+      </div>
+      <div className="section-head"><span className="small muted">{plural(filtered.length, 'recipe')}</span><button type="button" className="link quiet" onClick={() => setIngOpen(true)}><Icon name="list" size={15} />Ingredient data</button></div>
+      {filtered.length === 0 ? (
+        <Group><Empty icon={filter === 'fav' ? 'star' : 'search'} title={filter === 'fav' && !q ? 'No favorites yet' : 'No matches'}>
+          {filter === 'fav' && !q ? 'Tap the star on a recipe you like. Favorites come first when you swap a meal.' : 'Try another word or filter.'}
+        </Empty></Group>
+      ) : desktop ? (
+        <div className="rgrid">
+          {filtered.map((r) => (
+            <div key={r.name} role="button" tabIndex={0} className="rcard" onClick={() => setOpen(r)}
+              onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); setOpen(r); } }}>
+              <div className="hstack top" style={{ gap: 8 }}><div className="rcard-name grow">{r.name}</div>{star(r)}</div>
+              <div className="rcard-meta">{meta(r, false)}</div>
+              <div className="rcard-foot">
+                <span className="num" style={{ fontSize: 18 }}>{fmtInt(r.totalMacros.calories)}<span className="unit">kcal</span></span>
+                <MacroLine m={r.totalMacros} kcal={false} />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <Group>
+          {filtered.map((r) => (
+            <Row key={r.name} nested onClick={() => setOpen(r)} title={r.name} sub={meta(r)}
+              trailing={<><span className="kcal"><span className="num">{fmtInt(r.totalMacros.calories)}</span><span>kcal</span></span>{star(r)}</>} />
+          ))}
+        </Group>
       )}
       {open && <RecipeSheet recipe={open} onClose={() => setOpen(null)} favorites={favorites} toggleFav={toggleFav} />}
+      {ingOpen && <IngredientsSheet onClose={() => setIngOpen(false)} />}
     </>
   );
 }

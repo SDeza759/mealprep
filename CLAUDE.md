@@ -33,23 +33,37 @@ Path `/Users/sebas/Desktop/MealPrep/`.
     localStorage → docs, once per origin, never deletes), `backup.js` (export/import; also reads the
     old app's export), `defaults.js` (frozen defaults, `ACCENTS`).
   - `src/fuel/` — `hooks.js` (`useSettings/useTargets/useDayGroups/useUnits/usePlansDoc/useWeekPlan(weekStart)/
-    usePlanActions(weekStart)` = `usePlanActionsFor()(weekStart)`, `useLogEaten`, `recordEatenMeals`), `dates.js` (ISO date helpers, Monday keys),
-    `selection.js` (session-level selected date shared by Home and Fuel), `DayStrip.jsx` (one continuous strip of days, ±52 weeks, snaps per day;
-    arrows/swipes move the strip only, never the selection; head row = month(s) on screen · Today · `right` slot),
-    `DaysPanel.jsx` (the plan's shape on the plan screen: one-line summary + inline editor for groups / meals a day / cook
-    day / free days — no sheet), `MonthGrid.jsx` (`MonthCells` 42-cell Monday-first grid, read-only;
-    default export = desktop head + grid; `MonthPager` = phone, ±13 months scroll-snapped, compact cells;
-    exports `monthOf`/`monthCells`), `grocery.js` (`groceryForWindow` over a rolling date window), `PlanView.jsx`
-    (one rolling list from the selected day: phone day cards with meal rows, desktop tiles + table; empty states hold no
-    Generate button — that is the header's),
-    `MealDetailSheet.jsx`, `SwapSheet.jsx`, `GroceryView.jsx`, `RecipesView.jsx` (+ ingredients table),
-    `LogView.jsx`, `SavedPlans.jsx`, `common.js` (dates, group colours, `useIsDesktop`).
-  - `src/screens/` — `Home` (day strip + eaten log), `Fuel` (segments via `/fuel/:view?`), `CookDay` (`/fuel/cook/:week/:unit`),
-    `Train`/`Body` (placeholders), `More` (settings index: appearance, units, targets, notifications, backup, about — day
-    groups / meals a day / cook days live on Fuel › Plan, not in Settings), `SettingsSection` (`/more/:section`).
-  - `src/theme/` — `tokens.css` (dark-first; light under `[data-theme=light]` and the OS query),
-    `base.css` (all component classes), `ThemeProvider.jsx`. `src/ui/` — primitives + `Icon.jsx`
-    (inline SVG, never emoji). `scripts/make-icons.js` — dependency-free PNG icons.
+    usePlanActions(weekStart)` = `usePlanActionsFor()(weekStart)` — `toggleEaten` writes the log, `useRangeActions` —
+    `generateRange(from, n, {keepDays})`, `useLog`, `uncheckLogged(iso, key)`),
+    `log.js` (the eaten log: `mealKeys`, `slotEntry`, `eatenOn(log, iso, day)` → slots/shake/extras/totals, `toggleEntry`,
+    `migrateEatenMarks`; pure, also used by `store.js`), `derive.js` (read-only views: `eatenDays(log, plans)` = History,
+    `planRows`, `planBlocks`, `dayOf`), `amounts.js`
+    (`amountParts` for recipe/meal lines, `groceryParts` for store amounts: main + small secondary), `bits.jsx` (`Kcal`,
+    `MacroLine` "175C 195P 56F" with coloured letters, `ZoneStatus`), `dates.js` (ISO date helpers, Monday keys),
+    `selection.js` (session-level selected date shared by Home and Fuel), `DayStrip.jsx` (one continuous strip of days, ±52 weeks,
+    snaps per day; arrows/swipes move the strip only, never the selection; head row = month(s) on screen · Today · `right`
+    slot, `head={false}` drops it; `rings` = Home's per-day eaten-progress rings, else a dot for planned days),
+    `DaysPanel.jsx` ("Week setup": a 7-column bar where each unit spans its days — meals a day + cook day; Edit = day picker +
+    shares-meals-with chips, meals stepper, cook day — no sheet), `MonthGrid.jsx` (`MonthCells` 42-cell Monday-first grid,
+    read-only; default export = laptop calendar; `MonthPager` = phone, ±13 months scroll-snapped, compact cells; exports
+    `monthOf`/`monthCells`), `grocery.js` (`groceryForWindow` over a rolling date window), `PlanView.jsx` (the rolling list
+    as blocks — phone cards, laptop rows: days | meal cells | day total + status | ⋯; empty states hold no Generate button —
+    that is the header's), `MealDetailSheet.jsx` (mode `home` = mark eaten; `plan` = cook-ahead toggle, per-day eaten +
+    portions for the block's days, swap, remove; exports `MacroTiles`/`Ingredients`/`Steps`), `SwapSheet.jsx`,
+    `GroceryView.jsx` (aisles flow into columns on laptops), `RecipesView.jsx` (cuisine chips, laptop card grid, ingredient
+    data sheet), `LogView.jsx` (the History tab), `SavedPlans.jsx`, `common.js` (date formats, `MACROS`, `plural`).
+  - `src/screens/` — `Home` (date title, ring strip, eaten summary, meals with a check, one Meal plan link), `Fuel` (header
+    stepper + Generate + ⋯, tabs Plan · Grocery · Recipes · History via `/fuel/:view?`, History = `/fuel/log`), `CookDay`
+    (`/fuel/cook/:week/:day` — :day = a weekday of the block; the batch is that day's plan group; older `g0`/`d3` unit keys still resolve), `Train`/`Body` (plain "on the way" teasers, no controls), `More` (Settings: Nutrition —
+    targets, units; App — appearance, notifications; Data — backup, about. Day groups / meals a day / cook days live on
+    Fuel › Plan, not in Settings), `SettingsSection` (`/more/:section`).
+  - `src/theme/` — `tokens.css` (dark-first; light under `[data-theme=light]` and the OS query; surfaces bg → surface →
+    surface2 → surface3, `--line` outlines controls, `--hair` separates rows, `--thumb` = segmented-control thumb),
+    `base.css` (all component classes), `ThemeProvider.jsx`. `src/ui/` — primitives (`PageHead`, `Section`, `Group`, `Row`
+    (`nested` = div role=button for rows holding a `Check`), `Button` primary|secondary|outline|plain|quiet|danger,
+    `IconButton`, `MenuButton` (⋯: popover on laptops, action sheet on phones), `Check`, `Stepper` (with unit label),
+    `Seg`, `Chip`, `Tag`, `Ring`, `Bar`, `Sheet`, `Confirm`, toast, `useIsDesktop`) + `Icon.jsx` (inline SVG, never emoji).
+    `scripts/make-icons.js` — dependency-free PNG icons.
 - `.github/workflows/pages.yml` — `npm ci && npm run build` in `app/` with `DIALED_BASE=/<repo>/`,
   copies the old app to `dist/legacy/`, deploys `app/dist` to GitHub Pages (Pages source must be "GitHub Actions").
 - `design/dialed/` — approved mockups (`*.dc.html`, `canvas.json`); canvas at
@@ -67,9 +81,11 @@ Path `/Users/sebas/Desktop/MealPrep/`.
 `settings` {targets{calories,carbPct,proteinPct,fatPct}, theme system|light|dark, accent orange|lime|sky,
 units imperial|metric, planDays, planView week|month, notifications{…all false}} · `daygroups` {groups[[di]],
 excluded[di], mealCounts{di:n}, cookDays{leadDi:weekday}} · `plans` {weeks{mondayIso: {days[7 | null],
-groups{di:{groupIndex,gen}}, eaten{"di-mi"}, servings{"di-mi"}, tags{"di-mi":"fresh"},
-cook{unitKey:{step,checked}}, weekStart, targets}}, groceryChecked{name}} · `savedPlans[]` · `favorites{name}` · `stats{plans[]}` ·
-`overrides` · `meta`. `store.normalizeDocs()` upgrades the old single-week `plan` doc into `plans` (boot + import).
+groups{di:{groupIndex,gen}}, eaten{} (legacy — moved into `log` by `normalizeDocs`), servings{"di-mi"}, tags{"di-mi":"fresh"},
+cook{unitKey:{step,checked}}, weekStart, targets}}, groceryChecked{name}} · `log` {days{iso:{recipeKey:{name,cuisine,variant,calories,carbs,protein,fat,shake?}}}} (eaten snapshots — recipe name,
+"#2" for a second copy, `__shake` for the shake) · `savedPlans[]` · `favorites{name}` · `stats{plans[]}` (old-app logs, read-only) ·
+`overrides` · `meta`. `store.normalizeDocs()` (boot + import) upgrades the old single-week `plan` doc into `plans` and
+moves any `plans.weeks[].eaten` marks into `log` (snapshotting the meal each mark pointed at).
 Theme/accent are mirrored to localStorage `dialed:theme` / `dialed:accent` for the pre-paint script in `index.html`.
 Legacy localStorage keys (old app): `mealprep_daygroups`, `mealprep_plans`, `mealprep_overrides`,
 `mealprep_stats`, `mealprep_stats_last_view`, `mealprep_favorites`.
@@ -124,40 +140,56 @@ else shake-planned in-zone, else least-bad + deficit shake.
   The shake's eaten slot is index `meals.length`.
 - **Manual re-solves anchor at recipe grams** (`baseMealIngredients`), never at the previous solution.
 - **Generation is a rolling window, never "the week"**: Generate starts on the selected day (today by default)
-  for N days (`settings.planDays`, default 7, up to 28; stepper beside Generate in the Fuel header on both form factors — the phone Plan view puts Cook day · stepper ·
-  Generate in their own row under the title — and on Grocery) and
-  maps onto the week documents it touches (`regenerateDays` with `expand:false`; recipes used earlier in the
+  for N days (`settings.planDays`, default 7, up to 28; a labelled "14 days" stepper beside Generate in the Fuel header on
+  the Plan tab — it wraps under the title only on very narrow phones; the laptop button names the range, "Generate Nov 3 – 16";
+  success toasts the range; the same stepper sits on Grocery) and maps onto the week documents it touches (`regenerateDays` with `expand:false`; recipes used earlier in the
   window seed later weeks). Replacing days that already hold meals asks first (`Confirm` in `Fuel.jsx`). A group
   only partly inside the window plans just its in-window days. "Repeat last plan" copies, per weekday, the most
   recent earlier day with meals. Storage stays per week, keyed by Monday (`plans.weeks`), a year back or ahead.
 - **Review as a new user**: `?fresh` on any URL (`FreshStart` in `App.jsx`) asks, erases everything and reloads as a
   first launch — same as More › Backup › Erase everything. A private window is the zero-setup alternative.
 - **Fuel › Plan is Week | Month** (`settings.planView`, toggle in the strip's head row, both form factors). The "Week"
-  list (laptop table, phone day cards) runs FROM THE SELECTED DAY, like Generate: at least `planDays` rows, extended to the last planned day within
-  four weeks (never cut at a Sunday). Rows can belong to different week documents — each binds its own actions via
-  `usePlanActionsFor()(weekStart)`; sheets carry `ws`. Rows are not clickable for selection (the strip selects), so the
-  list never jumps. Phone meal rows are compact and open the meal sheet (servings, batch/fresh, swap, remove, eaten); the batch tag toggles
-  in place. Phone month = compact grid (number + group dot) swiped like the strip, with the same list under it. The month grid is
-  read-only: click selects the day (header, Generate, Cook day follow), double-click opens its week, the N days Generate
-  would cover are tinted; edits (swap/add/tags/servings) stay in the table and day cards. Tiles average the visible
-  month's planned days and hide at zero, like the empty-week card replaces the table when the week has no meals.
+  list runs FROM THE SELECTED DAY, like Generate: at least `planDays` days, extended to the last planned day within four
+  weeks (never cut at a Sunday). **Consecutive days that share one plan collapse into one block** (same week document,
+  same `groups[di]` groupIndex + gen, identical meals and fresh tags — `planBlocks` in `derive.js`): "Mon 2 – Wed 4 ·
+  Same meals for 3 days", meals listed once, one day-total footer (kcal + C/P/F + on-target status). Unplanned runs
+  collapse ("Nothing planned" + Plan these days — fills the gap without changing the stepper — / Add a meal) and so do
+  free days (a thin divider row). Blocks can belong to different week documents — each binds its own actions via
+  `usePlanActionsFor()(weekStart)`; sheets carry `ws`. Rows never select days (the strip does), so the list never jumps.
+  Meal rows open the meal sheet (cook-ahead toggle, per-day eaten + portions for the block's days, swap, remove); only
+  fresh meals carry a tag. Phone = block cards; laptop = one row per block: days (+ Cook button) | meal cells | total +
+  status | ⋯. Month = read-only calendar (laptop: meal names + kcal; phone: compact dots, swiped, with the list under it):
+  click selects the day, double-click opens its week (laptop). No range tint anywhere — the Generate label/confirm/toast
+  name the range instead.
 - **The day strip is continuous** (user's call): no "Week of…" label, no paging; the arrows (laptop) and swipes (phone)
   scroll the strip and never change the selected day — only a click does. The head row shows the month(s) on screen.
-  The laptop table has no Total or Group column: group + cook day sit under the date, off-zone is an alert icon, the
-  shake is its own cell. The plan's shape (groups, meals a day, cook days, free days) is edited on the plan screen
-  (`DaysPanel`), collapsed to one line by default.
-- **Phone and laptop offer the same actions** (user's call): empty state = "Nothing planned" + Repeat last plan / Add a meal /
-  Just <day|unit>; planned = Add a meal, Clear day (per day, asks first; `clearDay` empties that day only — its group
-  keeps the shared plan, grocery/Cook day drop it), Regenerate <day|unit>, Saved plans, Clear this week (asks first) on both. The phone
-  shows a one-line week/month average where the laptop shows tiles. Differences left on purpose are form-factor only:
-  arrows vs swipe, table vs day cards (per-meal controls inline on the phone, in the meal sheet on the laptop), month cells
-  with names vs dots, double-click to open a week (laptop only).
+  Selected day = filled circle (accent when it is today), today = accent text, planned = dot (Fuel) or an eaten-progress
+  ring (Home). The plan's shape (groups, meals a day, cook days, free days) is edited on the plan screen (`DaysPanel`,
+  "Week setup"), shown as a 7-column bar by default.
+- **Phone and laptop offer the same actions** (user's call): empty list = "Nothing planned yet" + targets with a Change link +
+  Repeat last plan / Add a meal / Plan just <day|unit>. Per block (⋯ menu — action sheet on phones, popover on laptops):
+  Add a meal, Regenerate <unit>, Remove the protein shake, Clear <day> (one entry per day, asks first; `clearDay` empties
+  that day only — its group keeps the shared plan, grocery/Cook day drop it). "Cook <day>" button on blocks with batch
+  meals opens Cook Day. Fuel header ⋯: Repeat last plan, Saved plans, Clear the week of <dates> (asks first). Phone shows a
+  one-line daily average; the laptop shows a 4-stat row. Differences left on purpose are form-factor only.
 - **No intermediate sheets for things a screen already shows** (user's call): generation is inline on Fuel, no
-  form. **Home stays simple**: the day, what's left, meals with an Eaten switch, and one "Meal Plan" link to Fuel.
+  form. **Home stays simple**: the day (title "Today"/weekday), what's left (the ring FILLS with eaten kcal; "kcal left",
+  "kcal short" on past days, "over" in warn), meals with a round eaten check, and one "Meal plan" link to Fuel. No
+  placeholder tiles for sections that don't exist yet.
+- **Eaten checks are a dated snapshot, not a plan flag** (`log` doc, `log.js`): checking a meal stores its name +
+  macros under the date, so swap/remove/regenerate/clear/load never rewrite or erase what was eaten. Home and the meal
+  sheet read checks from the log by recipe; a checked meal that left the plan stays listed (checked, "no longer in the
+  plan") and still counts. **History** (Fuel › History, `/fuel/log`) is the log — no separate "Log" step. Stats count
+  finished days only (today is "In progress"); old-app logs (`stats.plans`) are listed read-only and count toward
+  "Most eaten". Confirm dialogs say checked-off meals stay in History.
+- **UI language**: plain words for a real user — never "milestone", "brief", "solver", "zone", "unit"; at most one "·"
+  separator in a line of metadata; accent only for the primary action, selection and progress; rare actions live in ⋯.
 - **Group identity is scoped by generation batch**: `groups[di] = {groupIndex, gen}`; `planGroupMembers` only
-  joins days with the same `gen`, so a window starting Tuesday never drags Monday's older plan along.
+  joins days with the same `gen` AND the same meals, so a window starting Tuesday never drags Monday's older plan along.
+  "Repeat last plan" gives days copied from the same earlier plan one `gen`, different sources different ones, and
+  asks first (like Generate) when it would replace planned days.
 - Day groups, free days and cook days are weekday patterns applied to whatever gets generated. Saved plans
-  snapshot/load the calendar week being viewed. Logging eaten meals sweeps every week's ticks into one entry.
+  snapshot/load the calendar week being viewed.
   Grocery is the rolling window from the selected day (`planDays` long); check-offs live on `plans.groceryChecked`.
 - **Cook Day = a unit's batch meals × servings, merged** (ingredients summed, steps in recipe order, timers
   parsed from step text, portion chips per day). Meals default to batch; `fresh` opts out.
@@ -168,7 +200,8 @@ else shake-planned in-zone, else least-bad + deficit shake.
   Base path = repo name; deep links work through `404.html`.
 - **Peruvian recipes are research-backed**; don't genericize. All 139 were held to that bar.
 - **Harness resets `state` ONCE** before the week loop. **All randomness via `rng()`**.
-- **Grocery shows store-scale units** (decimal lbs + oz); **counts are eggs only**; no produce counts.
+- **Grocery shows store-scale units** (decimal lbs, ounces beside it in small type; kg/g metric); **counts are eggs
+  only**; no produce counts. Recipe and meal lines stay grams (meats add oz for imperial).
 - **Citrus is juice + zest** (`Lime Juice`/`Lemon Juice`; `Lemon Zest` spice; no `Lime Zest` until needed).
 - **Macro audit rows**: 16 registry rows carry retail-label values, each with a `// S20 macro audit`
   comment naming brand + old USDA value; `Bacon` = USDA raw (never re-base on a cooked label); dry-bean
@@ -187,8 +220,9 @@ else shake-planned in-zone, else least-bad + deficit shake.
 - `plan.days` is dense with nulls; empty days are valid and skipped by averages. Plans/favorites are keyed
   by recipe name and go stale on renames until regenerated. The macro-audit build fails if a record name
   is missing from the registry (rename records after any registry rename).
-- `.week`/`.day` classes are shared by the day strip and the Days panel editor. Sheets are bottom sheets under
-  900px, centred modals above; `useIsDesktop()` is the breakpoint hook.
+- The strip uses `.sday*` classes; Week setup `.wk-*`; plan blocks `.block*` (phone) and `.prow`/`.pcell` (laptop).
+  Sheets are bottom sheets under 900px, centred modals above; `useIsDesktop()` (in `src/ui`) is the breakpoint hook.
+  A row that holds a `Check` must be `Row nested` (a div) — a button inside a button is invalid HTML.
 - Legacy `index.html`: `.wk-narrow` is measured (ResizeObserver), never `display:flex` on `.wk-meal-cell`;
   frame/overflow live on `.wk-table-scroll`; its export carries daygroups/favorites/overrides (Dialed imports it).
 - Lessons: re-derive counts yourself (reviewer claims were wrong); prove a generator round-trips
@@ -205,15 +239,16 @@ else shake-planned in-zone, else least-bad + deficit shake.
   `Worcestershire Sauce`, `Parsley` are registry rows; filing one as a spice discards calories.
 - Cooking liquid goes in step text, proportional to grams; never a `Water` ingredient.
 - canAdjust: ≥50 cal, not spice, not soy sauce; unit items fixed. Shake 25P/3C/1F/120cal, 1/day.
-- UI: tokens only (`var(--…)`), `.num` for numbers (Barlow Condensed), `.eyebrow` labels, fixed macro
-  colours always text-labelled, inline SVG icons, ≥44px touch targets. Every manual-edit path goes through
-  `planOps` then `setPlanDoc`; never solve inside a component.
+- UI: tokens only (`var(--…)`), `.num` for numbers (Barlow Condensed), `.eyebrow` for section labels only, fixed macro
+  colours always text-labelled (`MacroLine`, dots + names — never an unlabelled colour bar), inline SVG icons, ≥44px
+  touch targets. Build screens from the `src/ui` vocabulary — `PageHead` → `Section` → `Group` of `Row`s — not ad-hoc
+  bordered cards. Every manual-edit path goes through `planOps` then `setPlanDoc`; never solve inside a component.
 - Commit at the end of a session with the `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>` trailer.
 
 ## Open TODOs
 - Deploy: GitHub → Settings → Pages → Source = "GitHub Actions"; then install on the iPhone (Share →
   Add to Home Screen) and do a real-phone pass (`.wk-narrow` on rotate in the legacy app too).
-- Replace the Home placeholders (Train card; sleep/steps/trend tiles) when Body/Train exist.
+- Add Train/Body summaries to Home once those sections exist (the old placeholder tiles were removed on purpose).
 - Remove the `?fresh` review link (`FreshStart` in `app/src/App.jsx` + its CLAUDE.md rule) before the public launch;
   keep More › Backup › Erase everything.
 - Data backlog: 72 thin ingredients (<5 recipes), `Wild Rice` missing from the registry.

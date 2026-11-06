@@ -135,13 +135,20 @@ export function groupSnapshot(groups) {
 // snapshot so an edit propagates to exactly the days the user sees grouped. Days generated in
 // different batches (`gen`) are never members of each other, even with the same group index: a
 // window that starts on Tuesday plans Tue–Wed together and leaves Monday's older plan alone.
+// Members must also hold the same meals as di: days copied by "Repeat last plan" from different
+// earlier plans are never edited as one.
+function sameMealNames(a, b) {
+  if (!a || !b) return false;
+  const am = a.meals || [], bm = b.meals || [];
+  return am.length === bm.length && am.every((m, i) => m.name === bm[i].name);
+}
 export function planGroupMembers(days, planGroups, di) {
   const entry = planGroups && planGroups[di];
   if (!entry || !days) return [di];
   const members = [];
   for (let d = 0; d < 7; d++) {
     const e = planGroups[d];
-    if (e && e.groupIndex === entry.groupIndex && (e.gen || null) === (entry.gen || null) && days[d]) members.push(d);
+    if (e && e.groupIndex === entry.groupIndex && (e.gen || null) === (entry.gen || null) && days[d] && (d === di || sameMealNames(days[d], days[di]))) members.push(d);
   }
   return members.length ? members : [di];
 }

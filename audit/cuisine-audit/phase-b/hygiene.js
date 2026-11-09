@@ -109,7 +109,7 @@ RECIPES.forEach((r) => {
     if (have.has(v)) return;
     const needle = v.toLowerCase().replace(/\s*\(.*?\)/g, "");
     if (needle.length < 5) return;
-    // "Potato" inside "sweet potato", "Paprika" inside "smoked paprika", "Ground Beef (lean)" vs
+    // "Potato" inside "sweet potato", "Paprika" inside "smoked paprika", "Ground Beef (90% lean)" vs
     // "Ground Beef (80% lean)" — if the recipe carries an overlapping name, the step is covered.
     if (haveStems.some((h) => h.includes(needle) || needle.includes(h))) return;
     if (new RegExp(`(^|[^a-z])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z])`).test(blob))

@@ -2,7 +2,7 @@
 // update memory synchronously (so the UI never waits on IndexedDB) and persist in the background.
 import { useCallback, useSyncExternalStore } from 'react';
 import { readAll, write, remove, wipe } from './db.js';
-import { migrateLegacy } from './migrate.js';
+import { migrateLegacy, renameIngredientDocs } from './migrate.js';
 import { isoDate, mondayOf, addDaysIso } from '../fuel/dates.js';
 import { migrateEatenMarks } from '../fuel/log.js';
 
@@ -60,6 +60,11 @@ export function normalizeDocs() {
   }
   // • eaten marks on the week plans (`eaten {"di-mi": true}`) → snapshots in the `log` document, so
   //   history no longer depends on the plan staying unchanged.
+  // • ingredient names renamed in the registry (INGREDIENT_RENAMES in migrate.js) → the new names
+  //   inside stored plans, saved plans, grocery check-offs and overrides.
+  const renamedDocs = renameIngredientDocs({ plans: docs.get('plans'), savedPlans: docs.get('savedPlans'), overrides: docs.get('overrides'), stats: docs.get('stats') });
+  Object.entries(renamedDocs).forEach(([k, v]) => { docs.set(k, v); write(k, v).catch(() => {}); });
+  if (Object.keys(renamedDocs).length) emit();
   const moved = migrateEatenMarks(docs.get('plans'), docs.get('log'), addDaysIso);
   if (moved) {
     docs.set('log', moved.log);

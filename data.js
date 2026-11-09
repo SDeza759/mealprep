@@ -72,7 +72,7 @@ var INGREDIENT_REGISTRY = {
   "Green Onion": { calories: 32, carbs: 7.3, protein: 1.8, fat: 0.2 },
   "Green Peas": { calories: 81, carbs: 14.5, protein: 5.4, fat: 0.4 },
   "Ground Beef (80% lean)": { calories: 254, carbs: 0, protein: 17.2, fat: 20 },
-  "Ground Beef (lean)": { calories: 176, carbs: 0, protein: 20, fat: 10 },
+  "Ground Beef (90% lean)": { calories: 176, carbs: 0, protein: 20, fat: 10 }, // USDA 90% lean / 10% fat, raw
   "Ground Lamb": { calories: 250, carbs: 0, protein: 20, fat: 18.7 },
   // S20 macro audit: Lee Kum Kee label per 100g (USDA was 220/51/3.3/3.5; label protein rounds to 0).
   "Hoisin Sauce": { calories: 214.3, carbs: 47.6, protein: 0, fat: 2.4 },
@@ -547,7 +547,7 @@ var RECIPES = [
   // Removed: Green Curry, Panang Curry, Massaman Curry, Coconut Shrimp Curry, Tom Yum Shrimp Soup, Prawn Laksa, Pad Thai, Bibimbap, Beef Pad See Ew
   // LUNCH/DINNER
   {name:"Grilled Chicken & Rice Bowl",cuisine:"American",servingSize:"1 bowl",tags:["high-protein"],ingredients:[{name:"Chicken Thigh",grams:180},{name:"Brown Rice",grams:60},{name:"Broccoli",grams:100},{name:"Olive Oil",grams:10}]},
-  {name:"Tagliatelle al Ragu",cuisine:"Italian",servingSize:"1 plate",tags:["comfort-food"],ingredients:[{name:"Ground Beef (lean)",grams:120},{name:"Pork Belly",grams:30},{name:"Pasta",grams:51},{name:"Onion",grams:50},{name:"Carrot",grams:30},{name:"Celery",grams:30},{name:"Tomato Sauce",grams:100},{name:"White Wine",grams:20},{name:"Whole Milk",grams:40},{name:"Parmesan Cheese",grams:15},{name:"Olive Oil",grams:8}]},
+  {name:"Tagliatelle al Ragu",cuisine:"Italian",servingSize:"1 plate",tags:["comfort-food"],ingredients:[{name:"Ground Beef (90% lean)",grams:120},{name:"Pork Belly",grams:30},{name:"Pasta",grams:51},{name:"Onion",grams:50},{name:"Carrot",grams:30},{name:"Celery",grams:30},{name:"Tomato Sauce",grams:100},{name:"White Wine",grams:20},{name:"Whole Milk",grams:40},{name:"Parmesan Cheese",grams:15},{name:"Olive Oil",grams:8}]},
   {name:"Chicken Burrito Bowl",cuisine:"Tex-Mex",servingSize:"1 bowl",tags:["high-protein","high-fiber"],ingredients:[{name:"Chicken Thigh",grams:150},{name:"Brown Rice",grams:52},{name:"Black Beans (Dry)",grams:31},{name:"Avocado",grams:50},{name:"Tomato",grams:60},{name:"Red Onion",grams:20},{name:"Cilantro",grams:5},{name:"Corn",grams:40},{name:"Lime Juice",grams:15}]},
   {name:"Teriyaki Salmon Bowl",cuisine:"Japanese",servingSize:"1 bowl",tags:["high-protein","omega-3"],ingredients:[{name:"Salmon Fillet",grams:170},{name:"White Rice",grams:50},{name:"Edamame (frozen)",grams:60},{name:"Soy Sauce",grams:15},{name:"Mirin",grams:20},{name:"Sake",grams:15},{name:"Flour",grams:5},{name:"Vegetable Oil",grams:5}]},
   // Chicken Tikka Masala: Brown Rice→Basmati Rice, added Cauliflower and Basmati Rice
@@ -737,7 +737,7 @@ var RECIPES = [
   // Mexican — Turkey Burrito Bowl, lean Chipotle-style bowl. ~55P, 5F, 48C
   {name:"Turkey Burrito Bowl",cuisine:"Tex-Mex",servingSize:"1 bowl",tags:["high-protein","high-fiber"],ingredients:[{name:"Turkey Breast",grams:170},{name:"Brown Rice",grams:45},{name:"Black Beans (Dry)",grams:23},{name:"Corn",grams:30},{name:"Cilantro",grams:5},{name:"Lime Juice",grams:15},{name:"Onion",grams:30}]},
   // Mexican — Lean Beef Tacos, 90% lean ground beef for fitness prep. ~37P, 9F, 44C
-  {name:"Lean Beef Tacos",cuisine:"Mexican",servingSize:"3 tacos",tags:["high-protein"],ingredients:[{name:"Ground Beef (lean)",grams:150},{name:"Corn Tortillas",grams:90},{name:"Onion",grams:30},{name:"Cilantro",grams:5},{name:"Lime Juice",grams:15}]},
+  {name:"Lean Beef Tacos",cuisine:"Mexican",servingSize:"3 tacos",tags:["high-protein"],ingredients:[{name:"Ground Beef (90% lean)",grams:150},{name:"Corn Tortillas",grams:90},{name:"Onion",grams:30},{name:"Cilantro",grams:5},{name:"Lime Juice",grams:15}]},
   // Chinese — Five-Spice Duck Stir Fry, weeknight wok dish with five-spice powder.
   {name:"Five-Spice Duck Stir Fry with Rice",cuisine:"Chinese",servingSize:"1 bowl",tags:["high-protein"],ingredients:[{name:"Duck Breast",grams:150},{name:"Cabbage",grams:80},{name:"White Rice",grams:50},{name:"Green Onion",grams:30},{name:"Dry Sherry",grams:15},{name:"Hoisin Sauce",grams:12},{name:"Soy Sauce",grams:10},{name:"Vegetable Oil",grams:8},{name:"Cornstarch",grams:6},{name:"Garlic",grams:5},{name:"Ginger",grams:5},{name:"Sugar",grams:3},{name:"Sesame Oil",grams:3}]},
   // Chinese — Peking-Style Duck Wraps, hoisin-glazed duck in tortilla wraps.
@@ -758,7 +758,7 @@ var INGREDIENT_CATEGORIES = {
   // the unmapped fallback only (e.g. Water), kept last in the order array.
   "Broccoli":"Produce","Spinach":"Produce","Bell Pepper":"Produce","Onion":"Produce","Red Onion":"Produce","Carrot":"Produce","Cucumber":"Produce","Zucchini":"Produce","Cabbage":"Produce","Green Beans":"Produce","Green Onion":"Produce","Garlic":"Produce","Coleslaw Mix":"Produce","Green Peas":"Produce","Cilantro":"Produce","Asparagus":"Produce","Romaine Lettuce":"Produce","Cauliflower":"Produce","Eggplant":"Produce","Corn":"Produce","Ginger":"Produce","Potato":"Produce","Sweet Potato":"Produce","Avocado":"Produce","Tomato":"Produce","Basil":"Produce","Aji Limo":"Produce",
   "Banana":"Fruit","Blueberries":"Fruit","Strawberries":"Fruit","Mango":"Fruit","Cherries (frozen)":"Fruit","Lemon Juice":"Fruit","Lemon Zest":"Fruit","Lime Juice":"Fruit",
-  "Chicken Breast":"Meat & Seafood","Chicken Thigh":"Meat & Seafood","Duck Breast":"Meat & Seafood","Duck Leg":"Meat & Seafood","Ground Beef (lean)":"Meat & Seafood","Ground Beef (80% lean)":"Meat & Seafood","Beef Sirloin":"Meat & Seafood","Pork Belly":"Meat & Seafood","Pork Loin":"Meat & Seafood","Ground Lamb":"Meat & Seafood","Salmon Fillet":"Meat & Seafood","Shrimp":"Meat & Seafood","Ahi Tuna":"Meat & Seafood","Cod":"Meat & Seafood","Sea Bass":"Meat & Seafood","Turkey Breast":"Meat & Seafood",
+  "Chicken Breast":"Meat & Seafood","Chicken Thigh":"Meat & Seafood","Duck Breast":"Meat & Seafood","Duck Leg":"Meat & Seafood","Ground Beef (90% lean)":"Meat & Seafood","Ground Beef (80% lean)":"Meat & Seafood","Beef Sirloin":"Meat & Seafood","Pork Belly":"Meat & Seafood","Pork Loin":"Meat & Seafood","Ground Lamb":"Meat & Seafood","Salmon Fillet":"Meat & Seafood","Shrimp":"Meat & Seafood","Ahi Tuna":"Meat & Seafood","Cod":"Meat & Seafood","Sea Bass":"Meat & Seafood","Turkey Breast":"Meat & Seafood",
   "Egg":"Eggs & Dairy","Paneer":"Eggs & Dairy","Mozzarella Cheese":"Eggs & Dairy","Parmesan Cheese":"Eggs & Dairy","Feta Cheese":"Eggs & Dairy","Cheddar Cheese":"Eggs & Dairy","Greek Yogurt":"Eggs & Dairy","Whole Milk":"Eggs & Dairy","Butter":"Eggs & Dairy","Queso Fresco":"Eggs & Dairy","Evaporated Milk":"Eggs & Dairy",
   "Corn Tortillas":"Bakery & Bread","Whole Wheat Tortilla":"Bakery & Bread","Pita Bread":"Bakery & Bread","Whole Wheat Bread":"Bakery & Bread","Panko Breadcrumbs":"Bakery & Bread",
   "Brown Rice":"Grains & Pasta","White Rice":"Grains & Pasta","Basmati Rice":"Grains & Pasta","Pasta":"Grains & Pasta","Rice Noodles":"Grains & Pasta","Sweet Potato Noodles":"Grains & Pasta","Rolled Oats":"Grains & Pasta","Granola":"Grains & Pasta","Flour":"Grains & Pasta",

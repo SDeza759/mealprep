@@ -5,7 +5,7 @@ import { UNIT_INGREDIENTS, round1, GROCERY_COUNTABLE, formatImperial } from './i
 // from INGREDIENT_CATEGORIES "Meat & Seafood" (which also holds seafood).
 export const MEAT_INGREDIENTS = new Set([
   'Chicken Breast', 'Chicken Thigh', 'Turkey Breast', 'Duck Breast', 'Duck Leg',
-  'Ground Beef (lean)', 'Ground Beef (80% lean)', 'Beef Sirloin',
+  'Ground Beef (90% lean)', 'Ground Beef (80% lean)', 'Beef Sirloin',
   'Pork Loin', 'Pork Belly',
   'Ground Lamb',
   'Salmon Fillet', 'Cod', 'Ahi Tuna', 'Shrimp',

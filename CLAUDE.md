@@ -30,7 +30,8 @@ Path `/Users/sebas/Desktop/MealPrep/`.
   - `src/store/` — `db.js` (IndexedDB `dialed`/`docs` via idb; localStorage fallback), `store.js`
     (in-memory docs, `setDoc`, `useDoc(key, STABLE_FALLBACK)`; `clearAll()` writes a fresh `meta` so the legacy
     migration never re-runs after an erase, and clears the theme/accent mirrors), `migrate.js` (old `mealprep_*`
-    localStorage → docs, once per origin, never deletes), `backup.js` (export/import; also reads the
+    localStorage → docs, once per origin, never deletes; `INGREDIENT_RENAMES` + `renameIngredientDocs` rewrite renamed
+    ingredients inside stored plans, saved plans, grocery check-offs and overrides), `backup.js` (export/import; also reads the
     old app's export), `defaults.js` (frozen defaults, `ACCENTS`).
   - `src/fuel/` — `hooks.js` (`useSettings/useTargets/useDayGroups/useUnits/usePlansDoc/useWeekPlan(weekStart)/
     usePlanActions(weekStart)` = `usePlanActionsFor()(weekStart)` — `toggleEaten` writes the log, `useRangeActions` —
@@ -85,7 +86,8 @@ groups{di:{groupIndex,gen}}, eaten{} (legacy — moved into `log` by `normalizeD
 cook{unitKey:{step,checked}}, weekStart, targets}}, groceryChecked{name}} · `log` {days{iso:{recipeKey:{name,cuisine,variant,calories,carbs,protein,fat,shake?}}}} (eaten snapshots — recipe name,
 "#2" for a second copy, `__shake` for the shake) · `savedPlans[]` · `favorites{name}` · `stats{plans[]}` (old-app logs, read-only) ·
 `overrides` · `meta`. `store.normalizeDocs()` (boot + import) upgrades the old single-week `plan` doc into `plans` and
-moves any `plans.weeks[].eaten` marks into `log` (snapshotting the meal each mark pointed at).
+moves any `plans.weeks[].eaten` marks into `log` (snapshotting the meal each mark pointed at), and applies
+`INGREDIENT_RENAMES` to stored plans, saved plans, grocery check-offs and overrides.
 Theme/accent are mirrored to localStorage `dialed:theme` / `dialed:accent` for the pre-paint script in `index.html`.
 Legacy localStorage keys (old app): `mealprep_daygroups`, `mealprep_plans`, `mealprep_overrides`,
 `mealprep_stats`, `mealprep_stats_last_view`, `mealprep_favorites`.
@@ -211,14 +213,16 @@ else shake-planned in-zone, else least-bad + deficit shake.
 - `state` in algorithm.js is a global `const`: readable by bare name, NOT `globalThis.state` (core/index.js does this).
 - `useDoc(key, fallback)` needs a referentially stable fallback (see `defaults.js`) or it re-renders forever.
   `setDoc(fn)` updaters run synchronously — `usePlanActions` relies on that to capture zone results for toasts.
-- Recipe `name` must match a registry key exactly or macros silently zero. Two ground-beef rows.
+- Recipe `name` must match a registry key exactly or macros silently zero. Two ground-beef rows: `Ground Beef (90% lean)`
+  (USDA 90/10 raw) and `Ground Beef (80% lean)` (80/20) — always name the lean % in an ingredient name.
 - Combo fallback + one 3-meal retry (gated on `!userCount`): removing either risks loops/catastrophic days.
 - Solver bounds [0.5,3.0] are mirrored in `comboFeasible`. Carb floor ×4 below 88% (80% if protein binds).
   Eggs snap to 50g; binder eggs capped at original grams. `isBreakfast` via `tags`, not meal index.
 - Pre-filter is deliberately loose (tightening once regressed to 91.9%). Run the validator after touching it.
 - Mutate module `state` in place, never rebind. Never map "code broke" onto a domain value (S4 `catch` = 99).
 - `plan.days` is dense with nulls; empty days are valid and skipped by averages. Plans/favorites are keyed
-  by recipe name and go stale on renames until regenerated. The macro-audit build fails if a record name
+  by recipe name and go stale on RECIPE renames until regenerated. An INGREDIENT rename must be added to
+  `INGREDIENT_RENAMES` (app/src/store/migrate.js) and to `MEAT_INGREDIENTS` in both `index.html` and `display.js`. The macro-audit build fails if a record name
   is missing from the registry (rename records after any registry rename).
 - The strip uses `.sday*` classes; Week setup `.wk-*`; plan blocks `.block*` (phone) and `.prow`/`.pcell` (laptop).
   Sheets are bottom sheets under 900px, centred modals above; `useIsDesktop()` (in `src/ui`) is the breakpoint hook.

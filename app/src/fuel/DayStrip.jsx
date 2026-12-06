@@ -7,23 +7,11 @@ import { isoDate, addDays, mondayOf, parseIso, todayIso, weekStartOf, weekdayInd
 // One continuous row of days, a year either side of this week, scrolled freely (snaps per day).
 // Selecting is a tap. Arrows (laptop) and swipes (phone) only move the strip — never the selection.
 // The head row names the month(s) on screen, offers Today when today is off screen or not selected,
-// and holds whatever the caller passes as `right`. `head={false}` drops that row; then `onTodayAway(fn|null)`
-// hands the caller a "go to today" function whenever today is not selected or is scrolled off screen.
-// `info(iso)` → { planned, free, progress } — `progress` (0–1, or null) draws a ring around the date
-// (Home: how much of the day's plan is eaten); otherwise planned days get a dot.
+// and holds whatever the caller passes as `right`. `info(iso)` → { planned, free }: planned days get a
+// dot. Fuel › Plan uses this; Home has its own week row (WeekRow.jsx).
 const SPAN = 52 * 7;
 
-function MiniRing({ frac }) {
-  const r = 18.5, c = 2 * Math.PI * r;
-  return (
-    <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
-      <circle cx="20" cy="20" r={r} fill="none" stroke="var(--track)" strokeWidth="2.5" />
-      {frac > 0 && <circle cx="20" cy="20" r={r} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" strokeDasharray={`${c * Math.min(1, frac)} ${c}`} transform="rotate(-90 20 20)" />}
-    </svg>
-  );
-}
-
-export default function DayStrip({ date, onSelect, info, right = null, rings = false, head = true, onTodayAway }) {
+export default function DayStrip({ date, onSelect, info, right = null }) {
   const desktop = useIsDesktop();
   const perView = desktop ? 14 : 7;
   const ref = useRef(null);
@@ -80,19 +68,16 @@ export default function DayStrip({ date, onSelect, info, right = null, rings = f
   const todayIdx = days.indexOf(today);
   const showToday = date !== today || todayIdx < firstVis || todayIdx > firstVis + perView - 1;
   const goToday = () => { onSelect(today); scrollToIndex(days.indexOf(weekStartOf(today)), true); };
-  useEffect(() => { if (onTodayAway) onTodayAway(showToday ? goToday : null); }, [showToday, ready, cellW]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="stack-sm" style={{ gap: 8 }}>
-      {head && (
-        <div className="strip-head">
-          <span className="strip-title">{label}</span>
-          <div className="hstack-sm">
-            {showToday && <button type="button" className="btn btn-sm btn-quiet" onClick={goToday}>Today</button>}
-            {right}
-          </div>
+      <div className="strip-head">
+        <span className="strip-title">{label}</span>
+        <div className="hstack-sm">
+          {showToday && <button type="button" className="btn btn-sm btn-quiet" onClick={goToday}>Today</button>}
+          {right}
         </div>
-      )}
+      </div>
       <div className="strip-wrap">
         {desktop && <IconButton icon="chevronLeft" label="Earlier days" size="sm" onClick={() => scrollToIndex(firstVis - 7, true)} />}
         <div className="strip grow" ref={ref} style={{ '--dayw': `${cellW}px` }}>
@@ -101,17 +86,15 @@ export default function DayStrip({ date, onSelect, info, right = null, rings = f
             const it = info(iso);
             const isToday = iso === today;
             const on = iso === date;
-            const showRing = rings && it.planned && !it.free;
             return (
               <button key={iso} type="button" onClick={() => onSelect(iso)} aria-pressed={on}
-                className={cx('sday', on && 'on', isToday && 'today', it.free && 'free', !rings && it.planned && 'planned', rings && 'ringed')}
+                className={cx('sday', on && 'on', isToday && 'today', it.free && 'free', it.planned && 'planned')}
                 aria-label={`${DAYS_NAMES[d]} ${fmtDayDate(parseIso(iso))}${isToday ? ', today' : ''}${it.free ? ', free day' : it.planned ? ', planned' : ''}`}>
                 <span className="sday-dow">{SHORT[d]}</span>
                 <span className="sday-num">
-                  {showRing && <MiniRing frac={it.progress || 0} />}
                   <span className="sday-fill">{parseIso(iso).getDate()}</span>
                 </span>
-                {!rings && <span className="sday-mark" />}
+                <span className="sday-mark" />
               </button>
             );
           })}

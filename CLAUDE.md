@@ -41,9 +41,11 @@ Path `/Users/sebas/Desktop/MealPrep/`.
     `planRows`, `planBlocks`, `dayOf`), `amounts.js`
     (`amountParts` for recipe/meal lines, `groceryParts` for store amounts: main + small secondary), `bits.jsx` (`Kcal`,
     `MacroLine` "175C 195P 56F" with coloured letters, `ZoneStatus`), `dates.js` (ISO date helpers, Monday keys),
-    `selection.js` (session-level selected date shared by Home and Fuel), `DayStrip.jsx` (one continuous strip of days, ±52 weeks,
+    `selection.js` (session-level selected date shared by Home and Fuel), `DayStrip.jsx` (Fuel's continuous strip of days, ±52 weeks,
     snaps per day; arrows/swipes move the strip only, never the selection; head row = month(s) on screen · Today · `right`
-    slot, `head={false}` drops it; `rings` = Home's per-day eaten-progress rings, else a dot for planned days),
+    slot; a dot marks planned days), `WeekRow.jsx` (Home's days: one Mon–Sun week of tiles — eaten-progress ring + one-word
+    status; week arrows/swipe, Today, `DatePick`), `DatePick.jsx` ("Pick a date": one compact month, popover on laptops,
+    sheet on phones),
     `DaysPanel.jsx` ("Week setup": a 7-column bar where each unit spans its days — meals a day + cook day; Edit = day picker +
     shares-meals-with chips, meals stepper, cook day — no sheet), `MonthGrid.jsx` (`MonthCells` 42-cell Monday-first grid,
     read-only; default export = laptop calendar; `MonthPager` = phone, ±13 months scroll-snapped, compact cells; exports
@@ -53,7 +55,7 @@ Path `/Users/sebas/Desktop/MealPrep/`.
     portions for the block's days, swap, remove; exports `MacroTiles`/`Ingredients`/`Steps`), `SwapSheet.jsx`,
     `GroceryView.jsx` (aisles flow into columns on laptops), `RecipesView.jsx` (cuisine chips, laptop card grid, ingredient
     data sheet), `LogView.jsx` (the History tab), `SavedPlans.jsx`, `common.js` (date formats, `MACROS`, `plural`).
-  - `src/screens/` — `Home` (date title, ring strip, eaten summary, meals with a check, one Meal plan link), `Fuel` (header
+  - `src/screens/` — `Home` (date title, this-week row, eaten summary, meals with a check, one Meal plan link), `Fuel` (header
     stepper + Generate + ⋯, tabs Plan · Grocery · Recipes · History via `/fuel/:view?`, History = `/fuel/log`), `CookDay`
     (`/fuel/cook/:week/:day` — :day = a weekday of the block; the batch is that day's plan group; older `g0`/`d3` unit keys still resolve), `Train`/`Body` (plain "on the way" teasers, no controls), `More` (Settings: Nutrition —
     targets, units; App — appearance, notifications; Data — backup, about. Day groups / meals a day / cook days live on
@@ -62,7 +64,7 @@ Path `/Users/sebas/Desktop/MealPrep/`.
     surface2 → surface3, `--line` outlines controls, `--hair` separates rows, `--thumb` = segmented-control thumb),
     `base.css` (all component classes), `ThemeProvider.jsx`. `src/ui/` — primitives (`PageHead`, `Section`, `Group`, `Row`
     (`nested` = div role=button for rows holding a `Check`), `Button` primary|secondary|outline|plain|quiet|danger,
-    `IconButton`, `MenuButton` (⋯: popover on laptops, action sheet on phones), `Check`, `Stepper` (with unit label),
+    `IconButton`, `MenuButton` (⋯: popover on laptops, action sheet on phones), `Popover` (anchored panel), `Check`, `Stepper` (with unit label),
     `Seg`, `Chip`, `Tag`, `Ring`, `Bar`, `Sheet`, `Confirm`, toast, `useIsDesktop`) + `Icon.jsx` (inline SVG, never emoji).
     `scripts/make-icons.js` — dependency-free PNG icons.
 - `.github/workflows/pages.yml` — `npm ci && npm run build` in `app/` with `DIALED_BASE=/<repo>/`,
@@ -163,10 +165,14 @@ else shake-planned in-zone, else least-bad + deficit shake.
   status | ⋯. Month = read-only calendar (laptop: meal names + kcal; phone: compact dots, swiped, with the list under it):
   click selects the day, double-click opens its week (laptop). No range tint anywhere — the Generate label/confirm/toast
   name the range instead.
-- **The day strip is continuous** (user's call): no "Week of…" label, no paging; the arrows (laptop) and swipes (phone)
+- **Fuel's day strip is continuous** (user's call): no "Week of…" label, no paging; the arrows (laptop) and swipes (phone)
   scroll the strip and never change the selected day — only a click does. The head row shows the month(s) on screen.
-  Selected day = filled circle (accent when it is today), today = accent text, planned = dot (Fuel) or an eaten-progress
-  ring (Home). The plan's shape (groups, meals a day, cook days, free days) is edited on the plan screen (`DaysPanel`,
+  Selected day = filled circle (accent when it is today), today = accent text, planned = dot.
+- **Home's days are "this week only"** (user's call, 2026-12-06 — he disliked a calendar strip on Home): seven Mon–Sun
+  tiles, each an eaten-progress ring around the date over one word (Done · 1 of 2 · 2 left · 3 meals · Free · No plan);
+  the head says "This week · 3 of 6 days on target" (Last/Next week, or the date range). Selected tile = accent outline;
+  today's label reads "Today" in accent. Arrows (and a swipe on phones) page by week and never change the selection; a
+  Today button appears when away; "Pick a date" opens one month (dots = planned days). The plan's shape (groups, meals a day, cook days, free days) is edited on the plan screen (`DaysPanel`,
   "Week setup"), shown as a 7-column bar by default.
 - **Phone and laptop offer the same actions** (user's call): empty list = "Nothing planned yet" + targets with a Change link +
   Repeat last plan / Add a meal / Plan just <day|unit>. Per block (⋯ menu — action sheet on phones, popover on laptops):
@@ -224,7 +230,8 @@ else shake-planned in-zone, else least-bad + deficit shake.
   by recipe name and go stale on RECIPE renames until regenerated. An INGREDIENT rename must be added to
   `INGREDIENT_RENAMES` (app/src/store/migrate.js) and to `MEAT_INGREDIENTS` in both `index.html` and `display.js`. The macro-audit build fails if a record name
   is missing from the registry (rename records after any registry rename).
-- The strip uses `.sday*` classes; Week setup `.wk-*`; plan blocks `.block*` (phone) and `.prow`/`.pcell` (laptop).
+- The Fuel strip uses `.sday*` classes; Home's week row `.wkrow`/`.wkcell*`; Week setup `.wk-*` (`.wk-bar`, `.wk-seg`,
+  `.wk-day` — don't confuse the two); plan blocks `.block*` (phone) and `.prow`/`.pcell` (laptop).
   Sheets are bottom sheets under 900px, centred modals above; `useIsDesktop()` (in `src/ui`) is the breakpoint hook.
   A row that holds a `Check` must be `Row nested` (a div) — a button inside a button is invalid HTML.
 - Legacy `index.html`: `.wk-narrow` is measured (ResizeObserver), never `display:flex` on `.wk-meal-cell`;

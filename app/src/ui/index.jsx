@@ -5,6 +5,8 @@ export { Icon };
 
 export function cx(...parts) { return parts.filter(Boolean).join(' '); }
 
+// The 900px breakpoint as state. Listens to the media query AND to resize: the CSS switches layout
+// by itself, and a missed change event would leave the page in phone markup inside a laptop layout.
 export function useIsDesktop() {
   const get = () => window.matchMedia('(min-width: 900px)').matches;
   const [is, setIs] = useState(get);
@@ -12,7 +14,9 @@ export function useIsDesktop() {
     const mq = window.matchMedia('(min-width: 900px)');
     const on = () => setIs(mq.matches);
     mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
+    window.addEventListener('resize', on);
+    on();
+    return () => { mq.removeEventListener('change', on); window.removeEventListener('resize', on); };
   }, []);
   return is;
 }
@@ -251,7 +255,19 @@ export function MenuButton({ items, label = 'More actions', icon = 'more', size 
         </button>
       )}
       {open && (desktop
-        ? <Popover anchor={btn.current} onClose={() => setOpen(false)} items={list} run={run} />
+        ? (
+          <Popover anchor={btn.current} onClose={() => setOpen(false)} role="menu">
+            {list.map((it, i) => {
+              if (it === 'sep') return <div key={i} className="menu-sep" />;
+              if (it.heading) return <div key={i} className="menu-label">{it.heading}</div>;
+              return (
+                <button key={i} type="button" role="menuitem" className={cx('menu-item', it.danger && 'danger')} disabled={it.disabled} onClick={() => run(it)}>
+                  {it.icon && <Icon name={it.icon} size={18} />}{it.label}
+                </button>
+              );
+            })}
+          </Popover>
+        )
         : (
           <Sheet open onClose={() => setOpen(false)} title={title} small className="asheet">
             <Group>
@@ -266,13 +282,15 @@ export function MenuButton({ items, label = 'More actions', icon = 'more', size 
   );
 }
 
-function Popover({ anchor, onClose, items, run }) {
+// A floating panel anchored under (or above) a button, right-aligned to it. Closes on outside
+// click, Escape and resize. Used for ⋯ menus and the date picker on laptops.
+export function Popover({ anchor, onClose, children, className, role }) {
   const ref = useRef(null);
   const [pos, setPos] = useState(null);
   useLayoutEffect(() => {
     if (!anchor || !ref.current) return;
     const a = anchor.getBoundingClientRect();
-    // offset sizes, not the bounding box: the opening animation scales the menu.
+    // offset sizes, not the bounding box: the opening animation scales the panel.
     const m = { width: ref.current.offsetWidth, height: ref.current.offsetHeight };
     const below = window.innerHeight - a.bottom;
     const top = below < m.height + 16 ? Math.max(8, a.top - m.height - 6) : a.bottom + 6;
@@ -281,23 +299,15 @@ function Popover({ anchor, onClose, items, run }) {
   }, [anchor]);
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    const onScroll = () => onClose();
+    const onResize = () => onClose();
     window.addEventListener('keydown', onKey);
-    window.addEventListener('resize', onScroll);
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('resize', onScroll); };
+    window.addEventListener('resize', onResize);
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize); };
   }, [onClose]);
   return (
     <div className="menu-root" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={ref} className="menu" role="menu" style={pos ? { top: pos.top, left: pos.left } : { visibility: 'hidden', top: 0, left: 0 }}>
-        {items.map((it, i) => {
-          if (it === 'sep') return <div key={i} className="menu-sep" />;
-          if (it.heading) return <div key={i} className="menu-label">{it.heading}</div>;
-          return (
-            <button key={i} type="button" role="menuitem" className={cx('menu-item', it.danger && 'danger')} disabled={it.disabled} onClick={() => run(it)}>
-              {it.icon && <Icon name={it.icon} size={18} />}{it.label}
-            </button>
-          );
-        })}
+      <div ref={ref} className={cx('menu', className)} role={role} style={pos ? { top: pos.top, left: pos.left } : { visibility: 'hidden', top: 0, left: 0 }}>
+        {children}
       </div>
     </div>
   );

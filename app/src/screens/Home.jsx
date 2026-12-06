@@ -8,9 +8,9 @@ import { usePlansDoc, useTargets, useDayGroups, useUnits, usePlanActions, useLog
 import { useSelectedDate } from '../fuel/selection.js';
 import { weekStartOf, weekdayIndex, parseIso, todayIso } from '../fuel/dates.js';
 import { MACROS, MONTH_LONG, relDay, fmtFullDate } from '../fuel/common.js';
-import { eatenOn, dayOf } from '../fuel/derive.js';
+import { eatenOn } from '../fuel/derive.js';
 import { Kcal } from '../fuel/bits.jsx';
-import DayStrip from '../fuel/DayStrip.jsx';
+import WeekRow from '../fuel/WeekRow.jsx';
 import MealDetailSheet from '../fuel/MealDetailSheet.jsx';
 
 // Home = the day: what's left to eat and every planned meal with an eaten check. Opens on today;
@@ -31,7 +31,6 @@ export default function Home() {
   const units = useUnits();
   const actions = usePlanActions(weekStart);
   const [detail, setDetail] = useState(null);
-  const [goToday, setGoToday] = useState(null); // set by the strip while today is not in view
 
   const day = (planDoc && planDoc.days[sel]) || ops.EMPTY_DAY;
   const hasMeals = day.meals.length > 0;
@@ -47,16 +46,6 @@ export default function Home() {
   const d = parseIso(date);
   const title = relDay(date);
   const sub = title === DAYS_NAMES[sel] ? `${MONTH_LONG[d.getMonth()]} ${d.getDate()}${d.getFullYear() !== new Date().getFullYear() ? `, ${d.getFullYear()}` : ''}` : fmtFullDate(d);
-
-  // Strip: a ring per planned day showing how much of its plan is eaten.
-  const info = (iso) => {
-    const dd = dayOf(plans, iso);
-    const planned = !!(dd && dd.meals.length);
-    const free = dg.excluded.includes(weekdayIndex(iso));
-    if (!planned) return { planned, free, progress: null };
-    const x = eatenOn(log, iso, dd);
-    return { planned, free, progress: dd.totals.calories > 0 ? x.totals.calories / dd.totals.calories : 0 };
-  };
 
   const subFor = (mi) => {
     const fresh = planDoc && planDoc.tags[`${sel}-${mi}`] === 'fresh';
@@ -131,8 +120,8 @@ export default function Home() {
 
   return (
     <div className={cx('page', desktop && 'mid')}>
-      <PageHead title={title} sub={sub} actions={goToday && <Button size="sm" onClick={goToday}>Today</Button>} />
-      <DayStrip date={date} onSelect={setDate} info={info} rings head={false} onTodayAway={(fn) => setGoToday(() => fn)} />
+      <PageHead title={title} sub={sub} />
+      <WeekRow date={date} onSelect={setDate} plans={plans} log={log} excluded={dg.excluded} T={T} />
       <div className="home-cols">
         {hero}
         <div className="stack-lg">

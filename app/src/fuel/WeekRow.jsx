@@ -3,12 +3,15 @@ import { DAYS_NAMES } from '../core/index.js';
 import * as ops from '../core/planOps.js';
 import { Button, Icon, IconButton, Ring, cx, useIsDesktop } from '../ui/index.jsx';
 import { SHORT, fmtDayDate, fmtRange, plural } from './common.js';
-import { addDaysIso, parseIso, todayIso, weekStartOf, weekdayIndex } from './dates.js';
+import { addDaysIso, parseIso, todayIso, weekdayIndex } from './dates.js';
 import { dayOf } from './derive.js';
 import { eatenOn } from './log.js';
 import DatePick from './DatePick.jsx';
 
-const MAX_WEEKS = 52; // how far the arrows page, either side of this week
+const MAX_WEEKS = 52; // how far the arrows page, either side of today
+
+// Which 7-day window (counted from today, 0 = today … today+6) holds a date.
+const windowOf = (iso, today) => Math.floor(Math.round((parseIso(iso) - parseIso(today)) / 86400000) / 7);
 
 // One day of the row: what it holds and how much of it was eaten.
 function dayInfo(plans, log, excluded, T, iso) {
@@ -33,31 +36,30 @@ function statusOf(x, today) {
   return `${x.count} of ${x.planned}`;
 }
 
-// Home's days: one calendar week, Monday to Sunday. Every day shows a ring that fills as its plan is
-// eaten and a word for where it stands (Done · 1 of 2 · 2 left · 3 meals · Free). A tap selects a day;
-// the arrows (and a swipe on phones) page by week without changing the selection; "Pick a date" jumps
-// anywhere. Planning ahead stays on Fuel, which keeps its continuous strip.
+// Home's days: seven tiles that START AT TODAY (today on the left, then the next six days) — not a
+// Monday-to-Sunday calendar week. Every day shows a ring that fills as its plan is eaten and a word
+// for where it stands (Done · 1 of 2 · 2 left · 3 meals · Free). A tap selects a day; the arrows (and
+// a swipe on phones) page by seven days without changing the selection — one step back is the last
+// seven days; "Pick a date" jumps anywhere. Planning ahead stays on Fuel and its continuous strip.
 export default function WeekRow({ date, onSelect, plans, log, excluded, T }) {
   const desktop = useIsDesktop();
   const today = todayIso();
-  const cur = weekStartOf(today);
-  const [ws, setWs] = useState(() => weekStartOf(date));
-  // A selection made elsewhere (Pick a date, History, Today): show its week.
-  useEffect(() => { setWs(weekStartOf(date)); }, [date]);
+  const [win, setWin] = useState(() => windowOf(date, today));
+  // A selection made elsewhere (Pick a date, History, Today): show the window that holds it.
+  useEffect(() => { setWin(windowOf(date, today)); }, [date, today]);
   const touch = useRef(null);
+  const start = addDaysIso(today, 7 * win);
 
-  const shift = (k) => setWs((w) => {
-    const next = addDaysIso(w, 7 * k);
-    return next < addDaysIso(cur, -7 * MAX_WEEKS) || next > addDaysIso(cur, 7 * MAX_WEEKS) ? w : next;
-  });
-  const goToday = () => { onSelect(today); setWs(cur); };
-  const away = date !== today || ws !== cur;
+  const shift = (k) => setWin((w) => Math.max(-MAX_WEEKS, Math.min(MAX_WEEKS, w + k)));
+  const goToday = () => { onSelect(today); setWin(0); };
+  const away = date !== today || win !== 0;
 
-  const days = Array.from({ length: 7 }, (_, i) => dayInfo(plans, log, excluded, T, addDaysIso(ws, i)));
+  const days = Array.from({ length: 7 }, (_, i) => dayInfo(plans, log, excluded, T, addDaysIso(start, i)));
   const plannedDays = days.filter((x) => x.kind === 'plan');
-  const label = ws === cur ? 'This week' : ws === addDaysIso(cur, -7) ? 'Last week' : ws === addDaysIso(cur, 7) ? 'Next week' : fmtRange(ws, 7);
+  const label = win === 0 ? 'Next 7 days' : win === -1 ? 'Last 7 days' : fmtRange(start, 7);
+  // Looking ahead it counts what is planned; looking back, how many of those days landed on target.
   const summary = !plannedDays.length ? 'Nothing planned'
-    : ws > cur ? `${plural(plannedDays.length, 'day')} planned`
+    : win >= 0 ? `${plural(plannedDays.length, 'day')} planned`
       : `${plannedDays.filter((x) => x.onTarget).length} of ${plural(plannedDays.length, 'day')} on target`;
   const ring = desktop ? 46 : 36;
 
@@ -70,12 +72,12 @@ export default function WeekRow({ date, onSelect, plans, log, excluded, T }) {
         </div>
         <div className="hstack-sm" style={{ gap: 4 }}>
           {away && <Button size="sm" variant="quiet" onClick={goToday}>Today</Button>}
-          <IconButton icon="chevronLeft" size="sm" label="Previous week" onClick={() => shift(-1)} />
-          <IconButton icon="chevronRight" size="sm" label="Next week" onClick={() => shift(1)} />
+          <IconButton icon="chevronLeft" size="sm" label="Earlier days" onClick={() => shift(-1)} />
+          <IconButton icon="chevronRight" size="sm" label="Later days" onClick={() => shift(1)} />
           <DatePick date={date} onSelect={onSelect} plans={plans} log={log} excluded={excluded} T={T} />
         </div>
       </div>
-      <div key={ws} className="wkrow fade-in"
+      <div key={start} className="wkrow fade-in"
         onTouchStart={(e) => { const t = e.touches[0]; touch.current = { x: t.clientX, y: t.clientY }; }}
         onTouchEnd={(e) => {
           const s = touch.current; touch.current = null;

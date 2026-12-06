@@ -43,8 +43,8 @@ Path `/Users/sebas/Desktop/MealPrep/`.
     `MacroLine` "175C 195P 56F" with coloured letters, `ZoneStatus`), `dates.js` (ISO date helpers, Monday keys),
     `selection.js` (session-level selected date shared by Home and Fuel), `DayStrip.jsx` (Fuel's continuous strip of days, ±52 weeks,
     snaps per day; arrows/swipes move the strip only, never the selection; head row = month(s) on screen · Today · `right`
-    slot; a dot marks planned days), `WeekRow.jsx` (Home's days: one Mon–Sun week of tiles — eaten-progress ring + one-word
-    status; week arrows/swipe, Today, `DatePick`), `DatePick.jsx` ("Pick a date": one compact month, popover on laptops,
+    slot; a dot marks planned days), `WeekRow.jsx` (Home's days: seven tiles starting at today — eaten-progress ring + one-word
+    status; arrows/swipe page by 7 days, Today, `DatePick`), `DatePick.jsx` ("Pick a date": one compact month, popover on laptops,
     sheet on phones),
     `DaysPanel.jsx` ("Week setup": a 7-column bar where each unit spans its days — meals a day + cook day; Edit = day picker +
     shares-meals-with chips, meals stepper, cook day — no sheet), `MonthGrid.jsx` (`MonthCells` 42-cell Monday-first grid,
@@ -168,11 +168,12 @@ else shake-planned in-zone, else least-bad + deficit shake.
 - **Fuel's day strip is continuous** (user's call): no "Week of…" label, no paging; the arrows (laptop) and swipes (phone)
   scroll the strip and never change the selected day — only a click does. The head row shows the month(s) on screen.
   Selected day = filled circle (accent when it is today), today = accent text, planned = dot.
-- **Home's days are "this week only"** (user's call, 2026-12-06 — he disliked a calendar strip on Home): seven Mon–Sun
-  tiles, each an eaten-progress ring around the date over one word (Done · 1 of 2 · 2 left · 3 meals · Free · No plan);
-  the head says "This week · 3 of 6 days on target" (Last/Next week, or the date range). Selected tile = accent outline;
-  today's label reads "Today" in accent. Arrows (and a swipe on phones) page by week and never change the selection; a
-  Today button appears when away; "Pick a date" opens one month (dots = planned days). The plan's shape (groups, meals a day, cook days, free days) is edited on the plan screen (`DaysPanel`,
+- **Home's days are seven tiles that start at today** (user's calls, 2026-12-06 — he disliked a calendar strip on Home,
+  then asked for today on the left): today first, then the next six days — never a Mon–Sun calendar week. Each tile is an
+  eaten-progress ring around the date over one word (Done · 1 of 2 · 2 left · 3 meals · Free · No plan). The head says
+  "Next 7 days · 6 days planned"; one step back is "Last 7 days · 3 of 6 days on target"; further away, the date range.
+  Selected tile = accent outline; today's label reads "Today" in accent. Arrows (and a swipe on phones) page by seven days
+  and never change the selection; a Today button appears when away; "Pick a date" opens one month (dots = planned days). The plan's shape (groups, meals a day, cook days, free days) is edited on the plan screen (`DaysPanel`,
   "Week setup"), shown as a 7-column bar by default.
 - **Phone and laptop offer the same actions** (user's call): empty list = "Nothing planned yet" + targets with a Change link +
   Repeat last plan / Add a meal / Plan just <day|unit>. Per block (⋯ menu — action sheet on phones, popover on laptops):

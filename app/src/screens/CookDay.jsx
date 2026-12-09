@@ -102,7 +102,7 @@ export default function CookDay() {
   const next = steps[stepIdx + 1];
   const allDone = stepIdx >= steps.length;
   const minutesLeft = steps.slice(stepIdx).reduce((s, st) => s + (st.minutes || 0), 0);
-  const cookOn = unit ? dg.cookDays[unit.lead] : null;
+  const cookOn = ops.cookDayFor(unit, dg.cookDays);
   const totalPortions = batch.reduce((s, b) => s + b.portions, 0);
   const checkedCount = merged.main.filter((it) => progress.checked[it.name]).length;
 
@@ -175,7 +175,7 @@ export default function CookDay() {
   return (
     <div className={cx('page', desktop && 'mid')}>
       <PageHead back={backBtn} title={`${ops.unitName(members)} batch`}
-        sub={`Cook day${cookOn != null && cookOn !== '' ? ` · ${DAYS_NAMES[cookOn]}` : ''} · ${plural(batch.length, 'recipe')} · ${plural(totalPortions, 'portion')}`} />
+        sub={`Cook day${cookOn != null ? ` · ${DAYS_NAMES[cookOn]}` : ''} · ${plural(batch.length, 'recipe')} · ${plural(totalPortions, 'portion')}`} />
       <div className="stack-sm">
         <div className="hstack between small">
           <span className="strong">{allDone ? 'All steps done' : `Step ${stepIdx + 1} of ${steps.length}`}</span>

@@ -36,8 +36,8 @@ export default function Home() {
   const hasMeals = day.meals.length > 0;
   const isFree = dg.excluded.includes(sel);
   const unit = ops.unitForDay(units, sel);
-  const cook = unit ? dg.cookDays[unit.lead] : null;
-  const cookName = cook != null && cook !== '' ? DAYS_NAMES[cook] : null;
+  const cook = ops.cookDayFor(unit, dg.cookDays);
+  const cookName = cook != null ? DAYS_NAMES[cook] : null;
   const e = eatenOn(log, date, hasMeals ? day : null);
   const eaten = e.totals;
   const left = T.calories - eaten.calories;

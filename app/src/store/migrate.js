@@ -28,6 +28,7 @@ export function normalizeDaygroups(v) {
     excluded: Array.isArray(v.excluded) ? v.excluded : [],
     mealCounts: v.mealCounts && typeof v.mealCounts === 'object' ? v.mealCounts : {},
     cookDays: v.cookDays && typeof v.cookDays === 'object' ? v.cookDays : {},
+    every: Number.isInteger(v.every) ? v.every : null,
   };
 }
 

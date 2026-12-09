@@ -417,22 +417,34 @@ select.input.sm { height: 36px; font-size: 14px; font-weight: 600; border: 0; }
 .pcell.add:hover { color: var(--fg); border-color: var(--muted); background: transparent; }
 .prow.free .prow-days .block-days, .prow.free .prow-meals { color: var(--dim); }
 
-/* week setup: a 7-column bar, units span their days */
-.wk { display: flex; flex-direction: column; gap: 8px; }
+/* week setup, open: three questions about the whole week, the week they give (7 columns, a stretch
+   spans its days), then one stretch's own settings */
+.wk { display: flex; flex-direction: column; gap: 16px; }
+.wk-fields { display: flex; flex-direction: column; gap: 14px; }
+.wk-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.wk-field.inline { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
+.wk-label { font-size: 13.5px; font-weight: 600; color: var(--fg2); }
+.wk-every > button { padding: 0 4px; min-width: 0; }
+.wk-dots { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.wk-dot { height: 44px; border-radius: 10px; background: var(--surface2); color: var(--fg2); font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; transition: background 0.12s, color 0.12s; }
+.wk-dot:hover { background: var(--surface3); color: var(--fg); }
+.wk-dot.on, .wk-dot.on:hover { background: var(--fg); color: var(--bg); }
 .wk-bar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
-@media (min-width: 900px) { .wk-bar, .wk-days { max-width: 760px; } }
-.wk-seg { min-width: 0; height: 46px; padding: 6px 9px; border-radius: 9px; background: var(--surface2); display: flex; flex-direction: column; justify-content: center; gap: 2px; text-align: left; overflow: hidden; }
+.wk-seg { width: 100%; min-width: 0; height: 46px; padding: 6px 9px; border-radius: 9px; background: var(--surface2); display: flex; flex-direction: column; justify-content: center; gap: 2px; text-align: left; overflow: hidden; transition: background 0.12s; }
+button.wk-seg:hover { background: var(--surface3); }
 .wk-seg-name { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wk-seg-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wk-seg.free { background: transparent; border: 1px dashed var(--line); }
 .wk-seg.free .wk-seg-name { color: var(--muted); font-weight: 600; }
 .wk-seg.sel { box-shadow: inset 0 0 0 2px var(--accent); }
-.wk-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
-.wk-day { height: 30px; border-radius: 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; justify-content: center; }
-.wk-day:hover { background: var(--surface2); color: var(--fg); }
-.wk-day.on { background: var(--fg); color: var(--bg); }
-.wk-edit { display: flex; flex-direction: column; gap: 14px; padding-top: 6px; }
-.wk-opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; min-height: 36px; }
+.wk-more { display: flex; flex-direction: column; gap: 14px; padding-top: 16px; border-top: 1px solid var(--hair); }
+@media (min-width: 900px) {
+  .wk-fields { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 16px 32px; }
+  .wk-field.inline { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 7px; }
+  .wk-every > button { padding: 0 12px; }
+  .wk-dots { grid-template-columns: repeat(7, 46px); }
+  .wk-dot { height: 36px; }
+}
 
 /* month grid */
 .month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }

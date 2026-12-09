@@ -15,7 +15,8 @@ export const DEFAULT_DAYGROUPS = Object.freeze({
   groups: [],        // [[0,1,2],[3,4,5]] — day indices, Monday = 0
   excluded: [],      // free days
   mealCounts: {},    // { dayIndex: n } — sparse, grouped days kept equal
-  cookDays: {},      // { leadDayIndex: weekdayIndex } — which day you cook a unit's batch meals
+  cookDays: {},      // { leadDayIndex: weekdayIndex } — a PICKED cook day (-1 = none); unset = the day before shared meals start
+  every: null,       // the "New meals every N days" pick (1, 2, 3, 4, 7) — only a hint, see ops.everyOf
 });
 
 export const DEFAULT_PLANS = Object.freeze({ weeks: {} }); // { [mondayIso]: week plan }

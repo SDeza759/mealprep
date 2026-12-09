@@ -86,8 +86,8 @@ export default function PlanView({ n, onLoad }) {
     const doc = lead.doc;
     const day = lead.day;
     const unit = ops.unitForDay(units, lead.di);
-    const cook = unit ? dg.cookDays[unit.lead] : null;
-    const cookName = cook != null && cook !== '' ? DAYS_NAMES[cook] : null;
+    const cook = ops.cookDayFor(unit, dg.cookDays);
+    const cookName = cook != null ? DAYS_NAMES[cook] : null;
     const hasBatch = !!doc && day.meals.some((_, mi) => doc.tags[`${lead.di}-${mi}`] !== 'fresh');
     const isToday = b.rows.some((r) => r.iso === today);
     const meta = [isToday && 'Today', b.rows.length > 1 && `Same meals for ${b.rows.length} days`].filter(Boolean).join(' · ');

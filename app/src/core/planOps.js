@@ -121,6 +121,57 @@ export function planningUnits(groups, excluded, mealCounts) {
 
 export function unitForDay(units, d) { return units.find((u) => u.days.includes(d)) || null; }
 
+// The cook day shown for a unit: the one picked in Week setup, else the day before shared meals start
+// (cook Sunday for Mon–Wed). A day on its own has none until one is picked. Stored under the unit's
+// first day; NO_COOK_DAY = "none", on purpose.
+export const NO_COOK_DAY = -1;
+export function autoCookDay(unit) { return unit && unit.days.length > 1 ? (unit.lead + 6) % 7 : null; }
+export function cookDayFor(unit, cookDays) {
+  if (!unit) return null;
+  const v = cookDays ? cookDays[unit.lead] : null;
+  if (v == null || v === '') return autoCookDay(unit);
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 0 && n <= 6 ? n : null;
+}
+// Picked cook days survive a change of shape only for units whose days stayed the same.
+export function carryCookDays(cookDays, before, after) {
+  const sig = (u) => u.days.slice().sort((a, b) => a - b).join(',');
+  const kept = {};
+  (before || []).forEach((u) => { const v = cookDays ? cookDays[u.lead] : null; if (v != null && v !== '') kept[sig(u)] = v; });
+  const out = {};
+  (after || []).forEach((u) => { if (kept[sig(u)] != null) out[u.lead] = kept[sig(u)]; });
+  return out;
+}
+
+// "New meals every N days": the week cut into N-day stretches from the first planned day; the planned
+// days inside a stretch share one plan (a free day inside it is skipped, it does not restart the count).
+// A stretch with one planned day is not a group.
+export const EVERY_CHOICES = [1, 2, 3, 4, 7];
+export function patternGroups(n, excluded) {
+  const free = excluded || [];
+  let start = 0;
+  while (start < 7 && free.includes(start)) start++;
+  const out = [];
+  for (let a = start; a < 7; a += n) {
+    const g = [];
+    for (let d = a; d < Math.min(7, a + n); d++) if (!free.includes(d)) g.push(d);
+    if (g.length > 1) out.push(g);
+  }
+  return out;
+}
+function groupsSig(groups, excluded) {
+  const free = excluded || [];
+  return (groups || []).map((g) => g.filter((d) => !free.includes(d)).sort((a, b) => a - b)).filter((g) => g.length > 1).map((g) => g.join(',')).sort().join('|');
+}
+// The choice the setup matches right now (the stored pick first — several can give the same week), or
+// null when the week is mixed.
+export function everyOf(dg) {
+  const now = groupsSig(dg.groups, dg.excluded);
+  const tries = [dg.every, ...EVERY_CHOICES].filter((n) => EVERY_CHOICES.includes(n));
+  for (let i = 0; i < tries.length; i++) if (groupsSig(patternGroups(tries[i], dg.excluded), dg.excluded) === now) return tries[i];
+  return null;
+}
+
 // Snapshot of group membership at generation time: { dayIndex: { groupIndex } }.
 export function groupSnapshot(groups) {
   const out = {};

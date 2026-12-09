@@ -25,7 +25,8 @@ Path `/Users/sebas/Desktop/MealPrep/`.
     `VitePWA` (autoUpdate, precache). Base path from env `DIALED_BASE` (default `/`).
   - `src/core/index.js` — the ONLY reader of the core globals; re-exports them as ESM and calls
     `initializeData()` once (guarded). `src/core/planOps.js` — pure plan logic (generate/regenerate/
-    swap/add/remove/removeShake, zone check, planning units). `src/core/display.js` —
+    swap/add/remove/removeShake, zone check, planning units; Week setup's rules: `patternGroups(n, excluded)`, `everyOf(dg)`,
+    `cookDayFor(unit, cookDays)` — the ONLY way to read a cook day — `autoCookDay`, `carryCookDays`). `src/core/display.js` —
     `MEAT_INGREDIENTS`, unit/spice display, `groceryQty(item, units)`.
   - `src/store/` — `db.js` (IndexedDB `dialed`/`docs` via idb; localStorage fallback), `store.js`
     (in-memory docs, `setDoc`, `useDoc(key, STABLE_FALLBACK)`; `clearAll()` writes a fresh `meta` so the legacy
@@ -46,8 +47,8 @@ Path `/Users/sebas/Desktop/MealPrep/`.
     slot; a dot marks planned days; `rangeDays` = ONE `.strip-band` element behind the numbers, from the selected day over the Generate range), `WeekRow.jsx` (Home's days: seven tiles starting at today — eaten-progress ring + one-word
     status; arrows/swipe page by 7 days, Today, `DatePick`), `DatePick.jsx` ("Pick a date": one compact month, popover on laptops,
     sheet on phones),
-    `DaysPanel.jsx` ("Week setup": closed = one line from `setupSummary` — "2 meals a day · Mon–Wed share meals, Sun free" + Edit setup; open = a 7-column bar where each unit spans its days + day picker +
-    shares-meals-with chips, meals stepper, cook day — no sheet), `MonthGrid.jsx` (`MonthCells` 42-cell Monday-first grid,
+    `DaysPanel.jsx` ("Week setup": closed = one line from `setupSummary` — "2 meals a day · Mon–Wed share meals, Sun free" + Edit setup; open = three questions about the whole week (Meals a day · New meals every Day/2/3/4 days/Week · Free days), then "Your week" (a 7-column bar, a stretch spans its days; tap one for
+    its own days, meals a day and cook day) — no sheet), `MonthGrid.jsx` (`MonthCells` 42-cell Monday-first grid,
     read-only; `range` {from,to} tints those dates, `ends` fills the last day's circle too; default export = laptop calendar; `MonthPager` = phone, ±13 months scroll-snapped, compact cells; exports
     `monthOf`/`monthCells`), `grocery.js` (`groceryForWindow` over a rolling date window), `PlanView.jsx` (the rolling list
     as blocks — phone cards, laptop rows: days | meal cells | day total + status | ⋯; empty states hold no Generate button —
@@ -83,7 +84,7 @@ Path `/Users/sebas/Desktop/MealPrep/`.
 ## Documents (IndexedDB, all optional, merged over defaults)
 `settings` {targets{calories,carbPct,proteinPct,fatPct}, theme system|light|dark, accent orange|lime|sky,
 units imperial|metric, planDays, planView week|month, notifications{…all false}} · `daygroups` {groups[[di]],
-excluded[di], mealCounts{di:n}, cookDays{leadDi:weekday}} · `plans` {weeks{mondayIso: {days[7 | null],
+excluded[di], mealCounts{di:n}, cookDays{leadDi:weekday} (only a PICKED cook day; -1 = none; unset = the day before shared meals start), every (the last "New meals every" pick — a hint, `everyOf` checks it still fits)} · `plans` {weeks{mondayIso: {days[7 | null],
 groups{di:{groupIndex,gen}}, eaten{} (legacy — moved into `log` by `normalizeDocs`), servings{"di-mi"}, tags{"di-mi":"fresh"},
 cook{unitKey:{step,checked}}, weekStart, targets}}, groceryChecked{name}} · `log` {days{iso:{recipeKey:{name,cuisine,variant,calories,carbs,protein,fat,shake?}}}} (eaten snapshots — recipe name,
 "#2" for a second copy, `__shake` for the shake) · `savedPlans[]` {name, date, from, calories, carbPct, proteinPct, fatPct, plan[day…] (only days with meals, in order; older saves are a Mon–Sun week with null gaps — read both through `savedDays`), planGroups{i:{groupIndex}}, tags{"i-mi"}} · `favorites{name}` · `stats{plans[]}` (old-app logs, read-only) ·
@@ -198,6 +199,14 @@ else shake-planned in-zone, else least-bad + deficit shake.
   Loading a saved plan gives every loaded day one fresh `gen` and a group number per saved shared plan (not a Week setup
   index — `groupIndex` is only ever compared for equality), and asks first (like Generate) when it would replace planned days.
 - Day groups, free days and cook days are weekday patterns applied to whatever gets generated.
+- **Week setup asks about the week, not about one day** (user's call, 2026-12-08, option "B · Plain questions"; he found the
+  pick-a-day editor unintuitive): ONE meals-a-day number for the week; "New meals every" Day / 2 / 3 / 4 days / Week cuts the
+  week into N-day stretches from the first planned day (a free day inside a stretch is skipped, it never restarts the count;
+  "Week" = every planned day shares); Free days are seven toggles. While the week follows one rhythm, toggling a free day
+  re-cuts it; a week that fits none shows "Mixed". Exceptions live on "Your week": tap a stretch for its own days, meals a day
+  and cook day. **Cook day is filled in** (the day before shared meals start — his Sun/Wed) and is only a label (Cook button,
+  "Cooked Sunday"); a picked one survives only while that stretch's days stay the same. Picking a rhythm resets every day to
+  the week's meals-a-day number. The app's word is "Free" (never "Off").
 - **Saved plans are any number of days, not weeks** (user's call, 2026-12-08; "Repeat last plan" was removed at the same
   time): Save plan = pick a first and last day (one tap = one day, up to 28), days without meals are left out, a name that
   exists is replaced. Load plan = starts on the selected day, one saved day per calendar day, SKIPPING free weekdays; days
@@ -236,7 +245,7 @@ else shake-planned in-zone, else least-bad + deficit shake.
   `INGREDIENT_RENAMES` (app/src/store/migrate.js) and to `MEAT_INGREDIENTS` in both `index.html` and `display.js`. The macro-audit build fails if a record name
   is missing from the registry (rename records after any registry rename).
 - The Fuel strip uses `.sday*` classes; Home's week row `.wkrow`/`.wkcell*`; Week setup `.wk-*` (`.wk-line`, `.wk-bar`, `.wk-seg`,
-  `.wk-day` — don't confuse the two); plan blocks `.block*` (phone) and `.prow`/`.pcell` (laptop).
+  `.wk-fields`/`.wk-field`, `.wk-dot`, `.wk-more` — don't confuse the two); plan blocks `.block*` (phone) and `.prow`/`.pcell` (laptop).
   Sheets are bottom sheets under 900px, centred modals above; `useIsDesktop()` (in `src/ui`) is the breakpoint hook.
   A row that holds a `Check` must be `Row nested` (a div) — a button inside a button is invalid HTML.
 - Legacy `index.html`: `.wk-narrow` is measured (ResizeObserver), never `display:flex` on `.wk-meal-cell`;

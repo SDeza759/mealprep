@@ -7,7 +7,7 @@ import { parseIso } from './dates.js';
 import { useFavorites, useSettings, useDayGroups, useUnits, useLog } from './hooks.js';
 import { eatenOn } from './log.js';
 import { addDaysIso } from './dates.js';
-import { unitForDay } from '../core/planOps.js';
+import { unitForDay, cookDayFor } from '../core/planOps.js';
 import { amountParts } from './amounts.js';
 
 export function MacroTiles({ m }) {
@@ -88,8 +88,8 @@ export default function MealDetailSheet({ mode = 'plan', planDoc, di, mi, iso, d
   const cook = RECIPE_COOKING_DATA[meal.originalName];
   const isFav = !!favorites[meal.originalName];
   const unit = unitForDay(units, di);
-  const cookDay = unit ? dg.cookDays[unit.lead] : null;
-  const cookName = cookDay != null && cookDay !== '' ? DAYS_NAMES[cookDay] : null;
+  const cookDay = cookDayFor(unit, dg.cookDays);
+  const cookName = cookDay != null ? DAYS_NAMES[cookDay] : null;
   const list = days && days.length ? days : [{ di, iso }];
   const when = list.length > 1 && list[0].iso ? fmtDaySpan(list[0].iso, list[list.length - 1].iso) : list[0].iso ? fmtShortDate(parseIso(list[0].iso)) : DAYS_NAMES[di];
   const isoOf = (d) => (planDoc.weekStart ? addDaysIso(planDoc.weekStart, d) : null);

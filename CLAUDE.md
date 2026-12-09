@@ -84,7 +84,7 @@ Path `/Users/sebas/Desktop/MealPrep/`.
 ## Documents (IndexedDB, all optional, merged over defaults)
 `settings` {targets{calories,carbPct,proteinPct,fatPct}, theme system|light|dark, accent orange|lime|sky,
 units imperial|metric, planDays, planView week|month, notifications{…all false}} · `daygroups` {groups[[di]],
-excluded[di], mealCounts{di:n}, cookDays{leadDi:weekday} (only a PICKED cook day; -1 = none; unset = the day before shared meals start), every (the last "New meals every" pick — a hint, `everyOf` checks it still fits)} · `plans` {weeks{mondayIso: {days[7 | null],
+excluded[di], mealCounts{di:n}, cookDays{leadDi:weekday} (only a PICKED cook day; -1 = none; unset = the day before shared meals start), every (the last "New meals every" pick: 1/2/3/4/7 — a hint, `everyOf` checks it still fits — or 'custom')} · `plans` {weeks{mondayIso: {days[7 | null],
 groups{di:{groupIndex,gen}}, eaten{} (legacy — moved into `log` by `normalizeDocs`), servings{"di-mi"}, tags{"di-mi":"fresh"},
 cook{unitKey:{step,checked}}, weekStart, targets}}, groceryChecked{name}} · `log` {days{iso:{recipeKey:{name,cuisine,variant,calories,carbs,protein,fat,shake?}}}} (eaten snapshots — recipe name,
 "#2" for a second copy, `__shake` for the shake) · `savedPlans[]` {name, date, from, calories, carbPct, proteinPct, fatPct, plan[day…] (only days with meals, in order; older saves are a Mon–Sun week with null gaps — read both through `savedDays`), planGroups{i:{groupIndex}}, tags{"i-mi"}} · `favorites{name}` · `stats{plans[]}` (old-app logs, read-only) ·
@@ -203,8 +203,10 @@ else shake-planned in-zone, else least-bad + deficit shake.
   pick-a-day editor unintuitive): ONE meals-a-day number for the week; "New meals every" Day / 2 / 3 / 4 days / Week cuts the
   week into N-day stretches from the first planned day (a free day inside a stretch is skipped, it never restarts the count;
   "Week" = every planned day shares); Free days are seven toggles. While the week follows one rhythm, toggling a free day
-  re-cuts it; a week that fits none shows "Mixed". Exceptions live on "Your week": tap a stretch for its own days, meals a day
-  and cook day. **Cook day is filled in** (the day before shared meals start — his Sun/Wed) and is only a label (Cook button,
+  re-cuts it. "Custom" is always the sixth choice (he asked how to do Mon–Tue + Wed–Fri + weekend free): it keeps the week,
+  opens the first stretch, and is what shows for a week that fits no rhythm (`every: 'custom'` sticks until a rhythm is picked;
+  a custom week is never re-cut). Uneven weeks are built on "Your week" — tap a stretch for its own days ("Days that share
+  these meals", any days, not only neighbours), meals a day and cook day; the label carries the hint "Tap a day to combine it with others". **Cook day is filled in** (the day before shared meals start — his Sun/Wed) and is only a label (Cook button,
   "Cooked Sunday"); a picked one survives only while that stretch's days stay the same. Picking a rhythm resets every day to
   the week's meals-a-day number. The app's word is "Free" (never "Off").
 - **Saved plans are any number of days, not weeks** (user's call, 2026-12-08; "Repeat last plan" was removed at the same
@@ -271,6 +273,8 @@ else shake-planned in-zone, else least-bad + deficit shake.
 - Commit at the end of a session with the `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>` trailer.
 
 ## Open TODOs
+- A stretch that runs across Sunday into Monday (Sat–Sun–Mon) does NOT share meals over the week boundary: week documents are
+  Mon–Sun, so Monday pairs with the Sat/Sun of its own calendar week. Fixing it touches `generateRange`/`regenerateDays` and `planBlocks`.
 - Deploy: GitHub → Settings → Pages → Source = "GitHub Actions"; then install on the iPhone (Share →
   Add to Home Screen) and do a real-phone pass (`.wk-narrow` on rotate in the legacy app too).
 - Add Train/Body summaries to Home once those sections exist (the old placeholder tiles were removed on purpose).

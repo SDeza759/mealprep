@@ -164,8 +164,9 @@ function groupsSig(groups, excluded) {
   return (groups || []).map((g) => g.filter((d) => !free.includes(d)).sort((a, b) => a - b)).filter((g) => g.length > 1).map((g) => g.join(',')).sort().join('|');
 }
 // The choice the setup matches right now (the stored pick first — several can give the same week), or
-// null when the week is mixed.
+// null for a custom week: one that fits no choice, or one the user is shaping by hand (`every: 'custom'`).
 export function everyOf(dg) {
+  if (dg.every === 'custom') return null;
   const now = groupsSig(dg.groups, dg.excluded);
   const tries = [dg.every, ...EVERY_CHOICES].filter((n) => EVERY_CHOICES.includes(n));
   for (let i = 0; i < tries.length; i++) if (groupsSig(patternGroups(tries[i], dg.excluded), dg.excluded) === now) return tries[i];

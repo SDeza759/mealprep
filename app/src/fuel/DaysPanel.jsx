@@ -9,8 +9,9 @@ import { SHORT, plural } from './common.js';
 // ("2 meals a day · Mon–Wed share meals, Sun free") with an Edit setup link. Open, it asks three
 // things about the whole week — meals a day, how often the meals change, which days are free — and
 // draws the week those answers give. Tapping a stretch of that week opens its own days, meals a day
-// and cook day, for weeks the three answers cannot describe. Changes shape what gets generated
-// next; days already planned keep their meals.
+// and cook day — that is how an uneven week is built (Mon–Tue, then Wed–Fri), and "Custom" in the
+// second question leads straight to it. Changes shape what gets generated next; days already
+// planned keep their meals.
 
 const listText = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 // Weekdays as runs: [0,1,2] → ["Mon–Wed"], [0,2] → ["Mon", "Wed"].
@@ -193,8 +194,12 @@ export default function DaysPanel() {
     strainText = strained.length === units.length ? `About ${per} kcal a meal ${tail}` : `${daysText(strained.flatMap((u) => u.days))}: about ${per} kcal a meal ${tail}`;
   }
 
-  const everyOptions = ops.EVERY_CHOICES.map((n) => ({ value: n, label: EVERY_LABELS[n] }));
-  if (every == null) everyOptions.push({ value: 'mixed', label: 'Mixed', title: 'The week does not follow one rhythm — pick one to reset it' });
+  const everyOptions = [...ops.EVERY_CHOICES.map((n) => ({ value: n, label: EVERY_LABELS[n] })), { value: 'custom', label: 'Custom', title: 'Combine the days yourself' }];
+  // Custom keeps the week as it is and opens the first stretch, so the days to combine are on screen.
+  const goCustom = () => {
+    if (dg.every !== 'custom') patch({ every: 'custom' });
+    if (!selUnit && units.length) setSel(units[0].lead);
+  };
   const cookNow = selUnit ? ops.cookDayFor(selUnit, dg.cookDays) : null;
 
   return (
@@ -211,7 +216,7 @@ export default function DaysPanel() {
         </div>
         <div className="wk-field">
           <span className="wk-label">New meals every</span>
-          <Seg className="wk-every" block={!wide} label="New meals every" value={every == null ? 'mixed' : every} onChange={(v) => { if (v !== 'mixed') setEvery(v); }} options={everyOptions} />
+          <Seg className="wk-every" block={!wide} label="New meals every" value={every == null ? 'custom' : every} onChange={(v) => (v === 'custom' ? goCustom() : setEvery(v))} options={everyOptions} />
         </div>
         <div className="wk-field">
           <span className="wk-label">Free days</span>
@@ -222,7 +227,7 @@ export default function DaysPanel() {
       {strainText && <div className="callout warn"><Icon name="alert" size={16} style={{ color: 'var(--warn)' }} />{strainText}</div>}
 
       <div className="wk-field">
-        <span className="wk-label">Your week</span>
+        <span className="wk-label">Your week{!selUnit && units.length > 0 && <span className="wk-hint">Tap a day to combine it with others</span>}</span>
         <WeekBar units={units} excluded={dg.excluded} cookDays={dg.cookDays} selUnit={selUnit} wide={wide}
           onPick={(d) => setSel(selUnit && selUnit.days.includes(d) ? null : d)} />
         {others.length > 0 && <span className="small muted">{others.map((u, i) => `${i ? u.meals : plural(u.meals, 'meal')}${i ? '' : ' a day'} on ${daysText(u.days)}`).join(', ')}.</span>}
@@ -233,14 +238,14 @@ export default function DaysPanel() {
           <div className="hstack between" style={{ gap: 12 }}>
             <div className="stack-xs">
               <span className="strong">{selUnit.days.length > 1 ? daysText(selUnit.days) : DAYS_NAMES[selUnit.days[0]]}</span>
-              <span className="small muted">{selUnit.days.length > 1 ? 'These days share the same meals' : 'This day has its own meals'}</span>
+              <span className="small muted">{selUnit.days.length > 1 ? 'These days share the same meals' : 'Has its own meals — pick the days to share them with'}</span>
             </div>
             <IconButton icon="x" size="sm" label="Close" onClick={() => setSel(null)} />
           </div>
           <div className="wk-fields">
             <div className="wk-field">
-              <span className="wk-label">Days with these meals</span>
-              <DayToggles label="Days with these meals" isOn={(d) => selUnit.days.includes(d)} onToggle={(d) => toggleInStretch(selUnit, d)} />
+              <span className="wk-label">Days that share these meals</span>
+              <DayToggles label="Days that share these meals" isOn={(d) => selUnit.days.includes(d)} onToggle={(d) => toggleInStretch(selUnit, d)} />
             </div>
             <div className="wk-field inline">
               <span className="wk-label">Meals a day</span>
@@ -257,7 +262,7 @@ export default function DaysPanel() {
         </div>
       )}
 
-      <div className="note" style={{ padding: 0 }}>{selUnit ? '' : 'Tap a day in your week to fine-tune it. '}Changes apply to the next plan you generate.</div>
+      <div className="note" style={{ padding: 0 }}>Changes apply to the next plan you generate.</div>
     </div>
   );
 }

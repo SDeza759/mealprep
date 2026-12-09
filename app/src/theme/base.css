@@ -423,8 +423,9 @@ select.input.sm { height: 36px; font-size: 14px; font-weight: 600; border: 0; }
 .wk-fields { display: flex; flex-direction: column; gap: 14px; }
 .wk-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .wk-field.inline { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
-.wk-label { font-size: 13.5px; font-weight: 600; color: var(--fg2); }
-.wk-every > button { padding: 0 4px; min-width: 0; }
+.wk-label { font-size: 13.5px; font-weight: 600; color: var(--fg2); display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.seg.wk-every > button { padding: 0 4px; min-width: 0; flex: 1 1 auto; }
+.wk-hint { font-size: 12.5px; font-weight: 500; color: var(--muted); }
 .wk-dots { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .wk-dot { height: 44px; border-radius: 10px; background: var(--surface2); color: var(--fg2); font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; transition: background 0.12s, color 0.12s; }
 .wk-dot:hover { background: var(--surface3); color: var(--fg); }
@@ -441,7 +442,8 @@ button.wk-seg:hover { background: var(--surface3); }
 @media (min-width: 900px) {
   .wk-fields { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 16px 32px; }
   .wk-field.inline { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 7px; }
-  .wk-every > button { padding: 0 12px; }
+  .seg.wk-every > button { padding: 0 12px; }
+  .wk-label { justify-content: flex-start; }
   .wk-dots { grid-template-columns: repeat(7, 46px); }
   .wk-dot { height: 36px; }
 }

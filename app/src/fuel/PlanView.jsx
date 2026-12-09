@@ -117,7 +117,7 @@ export default function PlanView({ n, onLoad }) {
   // ----- phone: one card per block -----
   const phoneBlock = (b) => {
     const span = fmtDaySpan(b.first.iso, b.last.iso);
-    if (b.kind === 'free') return <div key={b.key} className="free-row"><span className="block-days">{span}</span><span>{b.rows.length > 1 ? 'Free days' : 'Free day'}</span></div>;
+    if (b.kind === 'free') return <div key={b.key} className="free-row"><span className="block-days">{span}</span><span>{b.rows.length > 1 ? 'Days off' : 'Day off'}</span></div>;
     if (b.kind === 'empty') {
       const isToday = b.rows.some((r) => r.iso === today);
       return (
@@ -163,7 +163,7 @@ export default function PlanView({ n, onLoad }) {
       return (
         <div key={b.key} className="prow free">
           <div className="prow-days"><span className="block-days">{span}</span></div>
-          <div className="prow-meals"><span>{b.rows.length > 1 ? 'Free days' : 'Free day'}</span></div><div /><div />
+          <div className="prow-meals"><span>{b.rows.length > 1 ? 'Days off' : 'Day off'}</span></div><div /><div />
         </div>
       );
     }

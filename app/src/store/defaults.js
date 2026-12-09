@@ -13,7 +13,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
 
 export const DEFAULT_DAYGROUPS = Object.freeze({
   groups: [],        // [[0,1,2],[3,4,5]] — day indices, Monday = 0
-  excluded: [],      // free days
+  excluded: [],      // days off (weekdays that never get a plan) — "free" in the code
   mealCounts: {},    // { dayIndex: n } — sparse, grouped days kept equal
   cookDays: {},      // { leadDayIndex: weekdayIndex } — a PICKED cook day (-1 = none); unset = the day before shared meals start
   every: null,       // the "New meals every" pick: 1, 2, 3, 4, 7 (a hint — ops.everyOf checks it still fits) or 'custom'

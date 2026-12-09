@@ -116,7 +116,7 @@ export function LoadPlanSheet({ onClose, from, onLoad }) {
               );
             })}
           </Group>
-          <div className="note">A plan goes onto the calendar one day at a time from the start day, skipping free days. Portions adjust if your targets have changed since you saved it.</div>
+          <div className="note">A plan goes onto the calendar one day at a time from the start day, skipping your days off. Portions adjust if your targets have changed since you saved it.</div>
         </>
       ) : <Group><Empty icon="bookmark" title="No saved plans yet">Plan some days you like, then choose Save plan from the ⋯ menu to keep them for later.</Empty></Group>}
     </Sheet>

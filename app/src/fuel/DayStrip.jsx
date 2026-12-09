@@ -95,7 +95,7 @@ export default function DayStrip({ date, onSelect, info, right = null, rangeDays
             return (
               <button key={iso} type="button" onClick={() => onSelect(iso)} aria-pressed={on}
                 className={cx('sday', on && 'on', isToday && 'today', it.free && 'free', it.planned && 'planned')}
-                aria-label={`${DAYS_NAMES[d]} ${fmtDayDate(parseIso(iso))}${isToday ? ', today' : ''}${it.free ? ', free day' : it.planned ? ', planned' : ''}`}>
+                aria-label={`${DAYS_NAMES[d]} ${fmtDayDate(parseIso(iso))}${isToday ? ', today' : ''}${it.free ? ', day off' : it.planned ? ', planned' : ''}`}>
                 <span className="sday-dow">{SHORT[d]}</span>
                 <span className="sday-num">
                   <span className="sday-fill">{parseIso(iso).getDate()}</span>

@@ -56,7 +56,7 @@ export default function Fuel() {
     setLoadOpen(false);
     if (!savedDays(entry).length) { toast('That saved plan has no meals in it.', { kind: 'warn' }); return; }
     const { isos, taken } = savedLanding(entry, date);
-    if (!isos.length) { toast('Every day is set as a free day, so there is nowhere to load it.', { kind: 'warn' }); return; }
+    if (!isos.length) { toast('Every day is set as a day off, so there is nowhere to load it.', { kind: 'warn' }); return; }
     if (taken > 0) setConfirmLoad({ entry, taken, span: spanOf(isos), one: isos.length === 1 }); else doLoad(entry);
   };
 

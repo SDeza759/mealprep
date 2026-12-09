@@ -47,7 +47,7 @@ export function MonthCells({ y, m, date, onSelect, onOpenWeek, plans, log, exclu
       {cells.map((d) => {
         const c = info(d);
         return (
-          <button key={c.iso} type="button" aria-pressed={c.iso === date} aria-label={`${c.iso}${c.iso === today ? ', today' : ''}${c.isFree ? ', free day' : c.planned ? ', planned' : ''}`}
+          <button key={c.iso} type="button" aria-pressed={c.iso === date} aria-label={`${c.iso}${c.iso === today ? ', today' : ''}${c.isFree ? ', day off' : c.planned ? ', planned' : ''}`}
             className={cx('mcell', compact && 'compact', c.out && 'out', c.iso === date && 'on', c.iso === today && 'today', c.isFree && 'free',
               range && c.iso >= range.from && c.iso <= range.to && 'in', range && c.iso === range.from && 'in-a', range && c.iso === range.to && 'in-z',
               ends && range && c.iso === range.to && 'end')}
@@ -61,7 +61,7 @@ export function MonthCells({ y, m, date, onSelect, onOpenWeek, plans, log, exclu
               <>
                 <div className="mcell-head">
                   <span className="mcell-num">{d.getDate()}</span>
-                  {c.isFree && <span className="tiny dim">Free</span>}
+                  {c.isFree && <span className="tiny dim">Off</span>}
                 </div>
                 {c.names.slice(0, MAX_NAMES).map((name, i) => <div key={i} className="mcell-meal">{name}</div>)}
                 {c.names.length > MAX_NAMES && <div className="mcell-meal muted">+{c.names.length - MAX_NAMES} more</div>}

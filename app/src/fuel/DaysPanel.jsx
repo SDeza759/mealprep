@@ -26,7 +26,7 @@ function dayRuns(days) {
 
 // The setup in one line: meals a day, then which days share meals and which are free.
 export function setupSummary(units, excluded) {
-  if (!units.length) return { meals: 'Every day is free', pattern: 'nothing gets planned' };
+  if (!units.length) return { meals: 'Every day is a day off', pattern: 'nothing gets planned' };
   const counts = [...new Set(units.map((u) => u.meals))].sort((a, b) => a - b);
   const meals = counts.length === 1 ? `${plural(counts[0], 'meal')} a day` : `${counts[0]}–${counts[counts.length - 1]} meals a day`;
   const shared = units.filter((u) => u.days.length > 1).map((u) => dayRuns(u.days));
@@ -35,7 +35,7 @@ export function setupSummary(units, excluded) {
   else if (shared.length > 1) {
     parts.push(shared.every((runs) => runs.length === 1) ? `${listText(shared.map((runs) => runs[0]))} each share meals` : `${shared.length} groups of days share meals`);
   } else if (units.length > 1) parts.push('different meals each day');
-  if (excluded.length) parts.push(`${listText(dayRuns(excluded))} free`);
+  if (excluded.length) parts.push(`${listText(dayRuns(excluded))} off`);
   return { meals, pattern: parts.join(', ') };
 }
 
@@ -76,7 +76,7 @@ function WeekBar({ units, excluded, cookDays, selUnit, onPick, wide }) {
         const name = len === 1 ? SHORT[s.days[0]] : `${SHORT[s.days[0]]}–${SHORT[s.days[len - 1]]}`;
         const style = { gridColumn: `${s.days[0] + 1} / span ${len}`, padding: len === 1 ? '6px 7px' : undefined };
         if (!s.unit) {
-          return <div key={s.days[0]} className="wk-seg free" style={style}><span className="wk-seg-name">{name}</span><span className="wk-seg-sub">Free</span></div>;
+          return <div key={s.days[0]} className="wk-seg free" style={style}><span className="wk-seg-name">{name}</span><span className="wk-seg-sub">Off</span></div>;
         }
         const u = s.unit;
         const shared = u.days.length > 1;
@@ -112,7 +112,7 @@ export default function DaysPanel() {
   if (!open) {
     const s = setupSummary(units, dg.excluded);
     return (
-      <button type="button" className="wk-line" onClick={() => setOpen(true)} title="Week setup: meals a day, days that share meals, free days and cook days">
+      <button type="button" className="wk-line" onClick={() => setOpen(true)} title="Week setup: meals a day, days that share meals, days off and cook days">
         <span><b>{s.meals}</b>{s.pattern ? ` · ${s.pattern}` : ''}</span>
         <span className="link">Edit setup</span>
       </button>
@@ -219,8 +219,8 @@ export default function DaysPanel() {
           <Seg className="wk-every" block={!wide} label="New meals every" value={every == null ? 'custom' : every} onChange={(v) => (v === 'custom' ? goCustom() : setEvery(v))} options={everyOptions} />
         </div>
         <div className="wk-field">
-          <span className="wk-label">Free days</span>
-          <DayToggles label="Free days" isOn={isFree} onToggle={toggleFree} />
+          <span className="wk-label">Days off</span>
+          <DayToggles label="Days off" isOn={isFree} onToggle={toggleFree} />
         </div>
       </div>
 

@@ -47,7 +47,7 @@ Path `/Users/sebas/Desktop/MealPrep/`.
     slot; a dot marks planned days; `rangeDays` = ONE `.strip-band` element behind the numbers, from the selected day over the Generate range), `WeekRow.jsx` (Home's days: seven tiles starting at today — eaten-progress ring + one-word
     status; arrows/swipe page by 7 days, Today, `DatePick`), `DatePick.jsx` ("Pick a date": one compact month, popover on laptops,
     sheet on phones),
-    `DaysPanel.jsx` ("Week setup": closed = one line from `setupSummary` — "2 meals a day · Mon–Wed share meals, Sun free" + Edit setup; open = three questions about the whole week (Meals a day · New meals every Day/2/3/4 days/Week · Free days), then "Your week" (a 7-column bar, a stretch spans its days; tap one for
+    `DaysPanel.jsx` ("Week setup": closed = one line from `setupSummary` — "2 meals a day · Mon–Wed share meals, Sun off" + Edit setup; open = three questions about the whole week (Meals a day · New meals every Day/2/3/4 days/Week · Free days), then "Your week" (a 7-column bar, a stretch spans its days; tap one for
     its own days, meals a day and cook day) — no sheet), `MonthGrid.jsx` (`MonthCells` 42-cell Monday-first grid,
     read-only; `range` {from,to} tints those dates, `ends` fills the last day's circle too; default export = laptop calendar; `MonthPager` = phone, ±13 months scroll-snapped, compact cells; exports
     `monthOf`/`monthCells`), `grocery.js` (`groceryForWindow` over a rolling date window), `PlanView.jsx` (the rolling list
@@ -115,7 +115,7 @@ else shake-planned in-zone, else least-bad + deficit shake.
   accounts (sync later). iPhone first; later Apple Watch/HealthKit, Android/Health Connect, Garmin/Whoop/Oura.
   Train does planning AND logging and waits for his brief. Cater to ALL goals (cut/maintain/bulk/recomp).
   Notifications MUST be switchable off. His routine (Mon–Wed cooked Sunday, Thu–Sat cooked Wednesday,
-  Sunday free) is an example, never a hard-code. He is not technical about hosting/stores: recommend and
+  Sunday off) is an example, never a hard-code. He is not technical about hosting/stores: recommend and
   justify in plain language. Tech path: Vite + React → PWA → Capacitor shells; not React Native.
 - **Design**: dark athletic, dark-first with light mode (System/Light/Dark). Tokens in `tokens.css`.
   Accent orange default (#FF6B35 / #D9501B light), user-changeable (lime, sky). Macros: carbs blue, protein
@@ -158,7 +158,7 @@ else shake-planned in-zone, else least-bad + deficit shake.
   same `groups[di]` groupIndex + gen, identical meals and fresh tags — `planBlocks` in `derive.js`): "Mon 2 – Wed 4 ·
   Same meals for 3 days", meals listed once, one day-total footer (kcal + C/P/F + on-target status). Unplanned runs
   collapse ("Nothing planned" + Plan these days — fills the gap without changing the stepper — / Add a meal) and so do
-  free days (a thin divider row). Blocks can belong to different week documents — each binds its own actions via
+  days off (a thin divider row). Blocks can belong to different week documents — each binds its own actions via
   `usePlanActionsFor()(weekStart)`; sheets carry `ws`. Rows never select days (the strip does), so the list never jumps.
   Meal rows open the meal sheet (cook-ahead toggle, per-day eaten + portions for the block's days, swap, remove); only
   fresh meals carry a tag. Phone = block cards; laptop = one row per block: days (+ Cook button) | meal cells | total +
@@ -171,10 +171,10 @@ else shake-planned in-zone, else least-bad + deficit shake.
   Selected day = accent circle (always — it is where the band starts), today = accent text, planned = dot.
 - **Home's days are seven tiles that start at today** (user's calls, 2026-12-06 — he disliked a calendar strip on Home,
   then asked for today on the left): today first, then the next six days — never a Mon–Sun calendar week. Each tile is an
-  eaten-progress ring around the date over one word (Done · 1 of 2 · 2 left · 3 meals · Free · No plan). The head says
+  eaten-progress ring around the date over one word (Done · 1 of 2 · 2 left · 3 meals · Off · No plan). The head says
   "Next 7 days · 6 days planned"; one step back is "Last 7 days · 3 of 6 days on target"; further away, the date range.
   Selected tile = accent outline; today's label reads "Today" in accent. Arrows (and a swipe on phones) page by seven days
-  and never change the selection; a Today button appears when away; "Pick a date" opens one month (dots = planned days). The plan's shape (groups, meals a day, cook days, free days) is edited on the plan screen (`DaysPanel`,
+  and never change the selection; a Today button appears when away; "Pick a date" opens one month (dots = planned days). The plan's shape (groups, meals a day, cook days, days off) is edited on the plan screen (`DaysPanel`,
   "Week setup"), shown as ONE LINE of plain words with an "Edit setup" link (user's call, 2026-12-08 — the bar only appears while editing), so the plan starts right under the days.
 - **Phone and laptop offer the same actions** (user's call): empty list = "Nothing planned yet" + targets (kcal, grams AND the % split, "35/40/25 %" — user's call; `.empty-targets`) with a Change link +
   Load a saved plan (when any exist) / Add a meal / Plan just <day|unit>. Per block (⋯ menu — action sheet on phones, popover on laptops):
@@ -198,20 +198,20 @@ else shake-planned in-zone, else least-bad + deficit shake.
   joins days with the same `gen` AND the same meals, so a window starting Tuesday never drags Monday's older plan along.
   Loading a saved plan gives every loaded day one fresh `gen` and a group number per saved shared plan (not a Week setup
   index — `groupIndex` is only ever compared for equality), and asks first (like Generate) when it would replace planned days.
-- Day groups, free days and cook days are weekday patterns applied to whatever gets generated.
+- Day groups, days off and cook days are weekday patterns applied to whatever gets generated.
 - **Week setup asks about the week, not about one day** (user's call, 2026-12-08, option "B · Plain questions"; he found the
   pick-a-day editor unintuitive): ONE meals-a-day number for the week; "New meals every" Day / 2 / 3 / 4 days / Week cuts the
-  week into N-day stretches from the first planned day (a free day inside a stretch is skipped, it never restarts the count;
-  "Week" = every planned day shares); Free days are seven toggles. While the week follows one rhythm, toggling a free day
-  re-cuts it. "Custom" is always the sixth choice (he asked how to do Mon–Tue + Wed–Fri + weekend free): it keeps the week,
+  week into N-day stretches from the first planned day (a day off inside a stretch is skipped, it never restarts the count;
+  "Week" = every planned day shares); Days off are seven toggles. While the week follows one rhythm, toggling a day off
+  re-cuts it. "Custom" is always the sixth choice (he asked how to do Mon–Tue + Wed–Fri + weekend off): it keeps the week,
   opens the first stretch, and is what shows for a week that fits no rhythm (`every: 'custom'` sticks until a rhythm is picked;
   a custom week is never re-cut). Uneven weeks are built on "Your week" — tap a stretch for its own days ("Days that share
   these meals", any days, not only neighbours), meals a day and cook day; the label carries the hint "Tap a day to combine it with others". **Cook day is filled in** (the day before shared meals start — his Sun/Wed) and is only a label (Cook button,
   "Cooked Sunday"); a picked one survives only while that stretch's days stay the same. Picking a rhythm resets every day to
-  the week's meals-a-day number. The app's word is "Free" (never "Off").
+  the week's meals-a-day number. **The app's word is "Day off" / "Days off" / "Off"** (user's call, 2026-12-08 — he asked to rename "Free days"); never "Free" in the UI. The code still says `free` / `isFree` / `excluded`.
 - **Saved plans are any number of days, not weeks** (user's call, 2026-12-08; "Repeat last plan" was removed at the same
   time): Save plan = pick a first and last day (one tap = one day, up to 28), days without meals are left out, a name that
-  exists is replaced. Load plan = starts on the selected day, one saved day per calendar day, SKIPPING free weekdays; days
+  exists is replaced. Load plan = starts on the selected day, one saved day per calendar day, SKIPPING days off; days
   that were one shared plan stay one. Loading never changes the targets: a day that no longer fits them is re-solved
   (`ops.resolveDay`) and the toast says portions were adjusted.
   Grocery is the rolling window from the selected day (`planDays` long); check-offs live on `plans.groceryChecked`.

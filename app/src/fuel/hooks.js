@@ -263,7 +263,7 @@ export function useRangeActions() {
       });
       return { ...prev, weeks };
     });
-    if (!any) { toast('Every day in that range is a free day — nothing to plan.', { kind: 'warn' }); return false; }
+    if (!any) { toast('Every day in that range is a day off — nothing to plan.', { kind: 'warn' }); return false; }
     if (!keepDays && n !== settings.planDays) patchSettings({ planDays: n });
     return true;
   }, [T, dg, overrides, setPlans, settings.planDays, patchSettings, toast]);

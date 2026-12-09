@@ -28,7 +28,7 @@ function dayInfo(plans, log, excluded, T, iso) {
 }
 
 function statusOf(x, today) {
-  if (x.kind === 'free') return 'Free';
+  if (x.kind === 'free') return 'Off';
   if (x.kind === 'none') return 'No plan';
   if (x.iso > today) return plural(x.meals, 'meal');
   if (x.done) return 'Done';
@@ -38,7 +38,7 @@ function statusOf(x, today) {
 
 // Home's days: seven tiles that START AT TODAY (today on the left, then the next six days) — not a
 // Monday-to-Sunday calendar week. Every day shows a ring that fills as its plan is eaten and a word
-// for where it stands (Done · 1 of 2 · 2 left · 3 meals · Free). A tap selects a day; the arrows (and
+// for where it stands (Done · 1 of 2 · 2 left · 3 meals · Off). A tap selects a day; the arrows (and
 // a swipe on phones) page by seven days without changing the selection — one step back is the last
 // seven days; "Pick a date" jumps anywhere. Planning ahead stays on Fuel and its continuous strip.
 export default function WeekRow({ date, onSelect, plans, log, excluded, T }) {

@@ -86,7 +86,7 @@ export default function Home() {
 
   let meals;
   if (!hasMeals && isFree) {
-    meals = <Group><Empty icon="sun" title="Free day">Nothing is planned on {DAYS_NAMES[sel]}s. Eat as you like.</Empty>{extras}</Group>;
+    meals = <Group><Empty icon="sun" title="Day off">Nothing is planned on {DAYS_NAMES[sel]}s. Eat as you like.</Empty>{extras}</Group>;
   } else if (!hasMeals) {
     meals = (
       <Group>

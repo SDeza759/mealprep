@@ -35,7 +35,7 @@ Path `/Users/sebas/Desktop/MealPrep/`.
     old app's export), `defaults.js` (frozen defaults, `ACCENTS`).
   - `src/fuel/` — `hooks.js` (`useSettings/useTargets/useDayGroups/useUnits/usePlansDoc/useWeekPlan(weekStart)/
     usePlanActions(weekStart)` = `usePlanActionsFor()(weekStart)` — `toggleEaten` writes the log, `useRangeActions` —
-    `generateRange(from, n, {keepDays})`, `useLog`, `uncheckLogged(iso, key)`),
+    `generateRange(from, n, {keepDays})`, `clearRange(from, n)`, `filledCount`, `useLog`, `uncheckLogged(iso, key)`),
     `log.js` (the eaten log: `mealKeys`, `slotEntry`, `eatenOn(log, iso, day)` → slots/shake/extras/totals, `toggleEntry`,
     `migrateEatenMarks`; pure, also used by `store.js`), `derive.js` (read-only views: `eatenDays(log, plans)` = History,
     `planRows`, `planBlocks`, `dayOf`), `amounts.js`
@@ -179,7 +179,7 @@ else shake-planned in-zone, else least-bad + deficit shake.
   Repeat last plan / Add a meal / Plan just <day|unit>. Per block (⋯ menu — action sheet on phones, popover on laptops):
   Add a meal, Regenerate <unit>, Remove the protein shake, Clear <day> (one entry per day, asks first; `clearDay` empties
   that day only — its group keeps the shared plan, grocery/Cook day drop it). "Cook <day>" button on blocks with batch
-  meals opens Cook Day. Fuel header ⋯: Repeat last plan, Saved plans, Clear the week of <dates> (asks first). Phone shows a
+  meals opens Cook Day. Fuel header ⋯: Repeat last plan, Saved plans, Clear <range> — the SAME dates the Generate button names (user's call; `clearRange`, asks first; Saved plans still work on the Mon–Sun week). Phone shows a
   one-line daily average and so does the laptop (same row as the setup line, right-aligned — `.planbar`; no stat boxes). Differences left on purpose are form-factor only.
 - **No intermediate sheets for things a screen already shows** (user's call): generation is inline on Fuel, no
   form. **Home stays simple**: the day (title "Today"/weekday), what's left (the ring FILLS with eaten kcal; "kcal left",

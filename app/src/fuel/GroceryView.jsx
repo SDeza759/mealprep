@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Group, Row, Section, Check, Bar, Button, IconButton, MenuButton, Empty, Stepper, cx, useToast } from '../ui/index.jsx';
+import { useMemo } from 'react';
+import { Group, Row, Section, Check, Bar, Button, IconButton, Empty, Stepper, cx, useToast, useIsDesktop } from '../ui/index.jsx';
 import { usePlansDoc, useDayGroups, useSettings, useRangeActions } from './hooks.js';
 import { useSelectedDate } from './selection.js';
 import { groceryForWindow } from './grocery.js';
@@ -15,7 +15,7 @@ export default function GroceryView() {
   const [dg] = useDayGroups();
   const [settings, patchSettings] = useSettings();
   const toast = useToast();
-  const [showUses, setShowUses] = useState(false);
+  const desktop = useIsDesktop();
   const { rangeFor } = useRangeActions();
   const steps = settings.planDays || 7;
   const n = rangeFor(date, steps).n;
@@ -47,17 +47,19 @@ export default function GroceryView() {
     try { await navigator.clipboard.writeText(text()); toast('List copied.', { kind: 'ok' }); }
     catch { toast('Could not copy — the browser blocked the clipboard.', { kind: 'warn' }); }
   };
+  // Share hands the list to the device's share sheet; where there is none, Copy is the only button.
+  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   const share = async () => {
-    try { if (navigator.share) await navigator.share({ title: 'Groceries', text: text() }); else await copy(); }
+    try { await navigator.share({ title: 'Groceries', text: text() }); }
     catch (err) { if (!err || err.name !== 'AbortError') toast('Sharing failed.', { kind: 'warn' }); }
   };
 
-  const item = (name, label, parts, uses) => {
+  const item = (name, label, parts) => {
     const on = !!checked[name];
     return (
       <Row key={name} nested compact className={cx('gro-row', on && 'on')} onClick={() => toggle(name)}
         leading={<Check on={on} onChange={() => toggle(name)} label={`${label} in the cart`} />}
-        title={label} sub={showUses ? uses : null}
+        title={label}
         trailing={<span className="gro-qty"><span className="num">{parts.main}</span>{parts.alt && <span className="alt">{parts.alt}</span>}</span>} />
     );
   };
@@ -81,21 +83,20 @@ export default function GroceryView() {
               <Bar value={done} target={total} thin color="var(--good)" />
             </div>
             {done > 0 && <Button size="sm" variant="quiet" onClick={clearChecks}>Uncheck all</Button>}
-            <IconButton icon="share" label="Share the list" size="sm" filled onClick={share} />
-            <MenuButton label="More list options" title="Grocery list" items={[
-              { label: 'Copy as text', icon: 'copy', onClick: copy },
-              { label: showUses ? 'Hide recipes' : 'Show which recipes use each item', icon: 'book', onClick: () => setShowUses(!showUses) },
-            ]} />
+            {canShare && <IconButton icon="share" label="Share the list" size="sm" filled onClick={share} />}
+            {desktop
+              ? <Button size="sm" variant="secondary" icon="copy" onClick={copy}>Copy as text</Button>
+              : <IconButton icon="copy" label="Copy as text" size="sm" filled onClick={copy} />}
           </div>
           <div className="gro-cols">
             {list.map((section) => (
               <Section key={section.category} label={section.category}>
-                <Group>{section.items.map((it) => item(it.name, it.name, groceryParts(it, settings.units), [...new Set(it.appearances)].join(', ')))}</Group>
+                <Group>{section.items.map((it) => item(it.name, it.name, groceryParts(it, settings.units)))}</Group>
               </Section>
             ))}
             {scoops > 0 && (
               <Section label="Supplements">
-                <Group>{item('Protein Powder', 'Protein powder', { main: plural(scoops, 'scoop'), alt: null }, `Protein shake on ${plural(scoops, 'day')}`)}</Group>
+                <Group>{item('Protein Powder', 'Protein powder', { main: plural(scoops, 'scoop'), alt: null })}</Group>
               </Section>
             )}
           </div>

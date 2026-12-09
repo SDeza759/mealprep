@@ -60,7 +60,7 @@ Path `/Users/sebas/Desktop/MealPrep/`.
     as blocks — phone cards, laptop rows: days | meal cells | day total + status | ⋯; empty states hold no Generate button —
     that is the header's), `MealDetailSheet.jsx` (mode `home` = mark eaten; `plan` = cook-ahead toggle, per-day eaten +
     portions for the block's days, swap, remove; exports `MacroTiles`/`Ingredients`/`Steps`), `SwapSheet.jsx`,
-    `GroceryView.jsx` (aisles flow into columns on laptops), `RecipesView.jsx` (cuisine chips, laptop card grid, ingredient
+    `GroceryView.jsx` (aisles flow into columns on laptops; ONE list action, "Copy as text" — a labelled button on laptops, an icon on phones — plus the device's Share where the browser has one; no ⋯ menu and no "which recipes use this" lines — user's call, 2026-12-09), `RecipesView.jsx` (cuisine chips, laptop card grid, ingredient
     data sheet), `LogView.jsx` (the History tab), `saved.js` (pure saved-plan logic: `snapshotRange`, `savedDays`, `landing`, `applySaved`), `SavedPlans.jsx` (`SavePlanSheet` — pick first + last day on a small calendar, name it; `LoadPlanSheet` — list, Load, delete asks in place), `common.js` (date formats, `MACROS`, `plural`).
   - `src/screens/` — `Home` (date title, this-week row, eaten summary, meals with a check, one Meal plan link), `Fuel` (header
     stepper + Generate + ⋯, tabs Plan · Grocery · Recipes · History via `/fuel/:view?`, History = `/fuel/log`), `CookDay`
@@ -301,7 +301,6 @@ else shake-planned in-zone, else least-bad + deficit shake.
 - Remove the `?fresh` review link (`FreshStart` in `app/src/App.jsx` + its CLAUDE.md rule) before the public launch;
   keep More › Backup › Erase everything.
 - Data backlog: 72 thin ingredients (<5 recipes), `Wild Rice` missing from the registry.
-- Grocery `appearances` doesn't show the Shawarma variant label.
 - Ingredient overrides have no editor (data pass-through only).
 - Milestone 2 per the user's build order: Body (weight log + trend + adaptive calories), Habits on Home,
   off-plan meal logging that re-solves the rest of the day, per-weekday lifting toggle (+20 g carbs) until

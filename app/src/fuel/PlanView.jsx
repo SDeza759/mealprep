@@ -222,8 +222,12 @@ export default function PlanView({ n, onLoad }) {
           </>
         )}>
         Generate fills {plural(n, 'day')} from {fmtLongDate(parseIso(date))}, built around your targets and week setup.
-        <span className="hstack-sm" style={{ justifyContent: 'center', marginTop: 10, flexWrap: 'wrap', columnGap: 10 }}>
+        <span className="empty-targets">
           <MacroLine m={{ calories: T.calories, carbs: T.carbGrams, protein: T.proteinGrams, fat: T.fatGrams }} />
+          {/* the % split, in the same carbs / protein / fat order as the grams beside it */}
+          <span className="mline" title={`${settings.targets.carbPct}% carbs, ${settings.targets.proteinPct}% protein, ${settings.targets.fatPct}% fat`}>
+            <span><b>{settings.targets.carbPct}/{settings.targets.proteinPct}/{settings.targets.fatPct}</b>%</span>
+          </span>
           <button type="button" className="link" onClick={() => navigate('/more/targets')}>Change targets</button>
         </span>
       </Empty>

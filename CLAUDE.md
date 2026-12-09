@@ -175,7 +175,7 @@ else shake-planned in-zone, else least-bad + deficit shake.
   Selected tile = accent outline; today's label reads "Today" in accent. Arrows (and a swipe on phones) page by seven days
   and never change the selection; a Today button appears when away; "Pick a date" opens one month (dots = planned days). The plan's shape (groups, meals a day, cook days, free days) is edited on the plan screen (`DaysPanel`,
   "Week setup"), shown as ONE LINE of plain words with an "Edit setup" link (user's call, 2026-12-08 — the bar only appears while editing), so the plan starts right under the days.
-- **Phone and laptop offer the same actions** (user's call): empty list = "Nothing planned yet" + targets with a Change link +
+- **Phone and laptop offer the same actions** (user's call): empty list = "Nothing planned yet" + targets (kcal, grams AND the % split, "35/40/25 %" — user's call; `.empty-targets`) with a Change link +
   Load a saved plan (when any exist) / Add a meal / Plan just <day|unit>. Per block (⋯ menu — action sheet on phones, popover on laptops):
   Add a meal, Regenerate <unit>, Remove the protein shake, Clear <day> (one entry per day, asks first; `clearDay` empties
   that day only — its group keeps the shared plan, grocery/Cook day drop it). "Cook <day>" button on blocks with batch

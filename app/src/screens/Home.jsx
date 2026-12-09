@@ -35,8 +35,7 @@ export default function Home() {
   const day = (planDoc && planDoc.days[sel]) || ops.EMPTY_DAY;
   const hasMeals = day.meals.length > 0;
   const isFree = dg.excluded.includes(sel);
-  const unit = ops.unitForDay(units, sel);
-  const cook = ops.cookDayFor(unit, dg.cookDays);
+  const cook = ops.batchCookDay(plans.weeks, units, dg.cookDays, weekStart, sel);
   const cookName = cook != null ? DAYS_NAMES[cook] : null;
   const e = eatenOn(log, date, hasMeals ? day : null);
   const eaten = e.totals;
@@ -73,7 +72,7 @@ export default function Home() {
       </div>
       <div className="hero-foot">
         <span><span className="strong">{fmtInt(eaten.calories)}</span> of {fmtInt(T.calories)} kcal eaten</span>
-        {hasMeals && !isFree && <span>Plan {fmtInt(day.totals.calories)} kcal</span>}
+        {hasMeals && <span>Plan {fmtInt(day.totals.calories)} kcal</span>}
       </div>
     </Group>
   );

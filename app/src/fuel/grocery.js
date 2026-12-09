@@ -1,4 +1,4 @@
-// Grocery list for a rolling window of dates, across week documents. Free days are skipped and
+// Grocery list for a rolling window of dates, across week documents. Empty days off are skipped and
 // the "Day N" labels grocery.js writes into `appearances` become weekday names.
 import { buildGroceryList } from '../core/index.js';
 import { weekStartOf, weekdayIndex, addDaysIso, parseIso } from './dates.js';
@@ -7,12 +7,15 @@ import { SHORT_DAYS } from '../core/planOps.js';
 
 export function windowDates(fromIso, n) { return Array.from({ length: Math.max(1, n) }, (_, i) => addDaysIso(fromIso, i)); }
 
+// A day off with nothing on it is skipped; one that already holds meals still needs its groceries.
 export function daysForWindow(plans, dg, fromIso, n) {
   return windowDates(fromIso, n).map((iso) => {
     const wd = weekdayIndex(iso);
-    if (dg.excluded.includes(wd)) return { iso, wd, day: null, week: null, free: true };
     const week = (plans.weeks && plans.weeks[weekStartOf(iso)]) || null;
-    return { iso, wd, day: (week && week.days[wd]) || null, week, free: false };
+    const day = (week && week.days[wd]) || null;
+    const planned = !!(day && day.meals && day.meals.length);
+    if (dg.excluded.includes(wd) && !planned) return { iso, wd, day: null, week: null, free: true };
+    return { iso, wd, day, week, free: false };
   });
 }
 

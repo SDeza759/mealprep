@@ -1,6 +1,6 @@
 // Saved plans: a named, ordered list of days with meals — one day, a few, or weeks. Saving snapshots
 // a date range (days without meals are left out). Loading lays the days onto the calendar from a
-// start date, one per day, skipping free days; days that were one shared plan stay one, and a day
+// start date, one per day, skipping days off; days that were one shared plan stay one, and a day
 // that no longer fits the current targets gets its portions re-solved. Pure — no React, no writes.
 import * as ops from '../core/planOps.js';
 import { addDaysIso, weekStartOf, weekdayIndex } from './dates.js';
@@ -23,7 +23,7 @@ export function savedNames(entry) {
 }
 
 // Snapshot n days from a date: { plan, planGroups, tags }, keyed by position in `plan`. Days that
-// share one plan on the calendar (same week, group and generation) share a group number here.
+// share one plan on the calendar (the same batch — across the week line too) share a group number here.
 export function snapshotRange(plans, fromIso, n) {
   const plan = [], planGroups = {}, tags = {};
   const ids = {};
@@ -37,7 +37,7 @@ export function snapshotRange(plans, fromIso, n) {
     plan.push(JSON.parse(JSON.stringify(day)));
     const g = w.groups && w.groups[di];
     if (g) {
-      const key = `${ws}:${g.groupIndex}:${g.gen || ''}`;
+      const key = `${g.gen || ''}:${g.groupIndex}:${g.run || ws}`;
       if (!(key in ids)) ids[key] = Object.keys(ids).length;
       planGroups[i] = { groupIndex: ids[key] };
     }
@@ -46,8 +46,8 @@ export function snapshotRange(plans, fromIso, n) {
   return { plan, planGroups, tags };
 }
 
-// Where each saved day goes when loaded from a date: [{ i, iso }]. Free weekdays are skipped, so a
-// six-day plan loaded on a Thursday with Sundays free runs Thu–Sat, then Mon–Wed.
+// Where each saved day goes when loaded from a date: [{ i, iso }]. Days off are skipped, so a
+// six-day plan loaded on a Thursday with Sundays off runs Thu–Sat, then Mon–Wed.
 export function landing(entry, fromIso, excluded) {
   const free = excluded || [];
   if (free.length >= 7) return [];
@@ -96,8 +96,9 @@ export function applySaved(plans, entry, fromIso, { excluded, T, overrides, empt
     w.days[wd] = { ...JSON.parse(JSON.stringify(day)), day: wd };
     if (gk == null) delete w.groups[wd];
     else {
-      if (!(gk in gids)) gids[gk] = Object.keys(gids).length;
-      w.groups[wd] = { groupIndex: gids[gk], gen };
+      // One batch per saved shared plan: `run` (its first date here) keeps it one across week documents.
+      if (!(gk in gids)) gids[gk] = { groupIndex: Object.keys(gids).length, gen, run: iso };
+      w.groups[wd] = { ...gids[gk] };
     }
     w.eaten = ops.dropDayKeys(w.eaten, [wd]);
     w.servings = ops.dropDayKeys(w.servings, [wd]);

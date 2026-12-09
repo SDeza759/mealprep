@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Group, Row, Section, Check, Bar, Button, IconButton, MenuButton, Empty, Stepper, cx, useToast } from '../ui/index.jsx';
-import { usePlansDoc, useDayGroups, useSettings } from './hooks.js';
+import { usePlansDoc, useDayGroups, useSettings, useRangeActions } from './hooks.js';
 import { useSelectedDate } from './selection.js';
 import { groceryForWindow } from './grocery.js';
 import { groceryParts, groceryText } from './amounts.js';
 import { fmtRange, plural } from './common.js';
 
-// The shopping list for a rolling window: from the selected day, for as many days as you plan.
+// The shopping list for a rolling window: from the selected day, for the same dates Generate fills
+// — the days you set, run on to the end of the last batch, so a cook day is never short.
 // Check-offs live on the plans document so they survive moving between days.
 export default function GroceryView() {
   const [date] = useSelectedDate();
@@ -15,7 +16,9 @@ export default function GroceryView() {
   const [settings, patchSettings] = useSettings();
   const toast = useToast();
   const [showUses, setShowUses] = useState(false);
-  const n = settings.planDays || 7;
+  const { rangeFor } = useRangeActions();
+  const steps = settings.planDays || 7;
+  const n = rangeFor(date, steps).n;
 
   const { list, scoops, planned } = useMemo(() => groceryForWindow(plans, dg, date, n), [plans, dg, date, n]);
   const checked = plans.groceryChecked || {};
@@ -66,7 +69,7 @@ export default function GroceryView() {
           <div className="strong" style={{ fontSize: 20, fontWeight: 700 }}>{fmtRange(date, n)}</div>
           <div className="small muted">{planned ? `${plural(planned, 'planned day')} · ${plural(total, 'item')}` : 'Nothing planned in these days'}</div>
         </div>
-        <Stepper value={n} onChange={(v) => patchSettings({ planDays: v })} min={1} max={28} unit="days" unitOne="day" ariaLabel="Days to shop for" />
+        <Stepper value={steps} onChange={(v) => patchSettings({ planDays: v })} min={1} max={28} unit="days" unitOne="day" ariaLabel="Days to shop for" />
       </div>
       {planned === 0 ? (
         <Group><Empty icon="cart" title="Nothing to buy yet">Plan some days on the Plan tab and the list builds itself, sorted by aisle.</Empty></Group>

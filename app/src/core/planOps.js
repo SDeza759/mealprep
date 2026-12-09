@@ -92,28 +92,59 @@ export function normalizedCounts(groups, mealCounts) {
   return next;
 }
 
-export function unitName(days) {
-  if (days.length === 1) return SHORT_DAYS[days[0]];
-  const sorted = days.slice().sort((a, b) => a - b);
-  const consecutive = sorted.every((d, i) => i === 0 || d === sorted[i - 1] + 1);
-  if (consecutive) return `${SHORT_DAYS[sorted[0]]}–${SHORT_DAYS[sorted[sorted.length - 1]]}`;
-  return sorted.map((d) => SHORT_DAYS[d]).join(' · ');
+export const listText = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+// Weekdays as runs, in the order given: [0,1,2] → ["Mon–Wed"], [0,2] → ["Mon", "Wed"], and a
+// stretch that runs over the weekend, [6,0,1] → ["Sun–Tue"].
+export function dayRuns(days) {
+  const runs = [];
+  days.forEach((d) => {
+    const r = runs[runs.length - 1];
+    if (r && (d - r[r.length - 1] + 7) % 7 === 1) r.push(d); else runs.push([d]);
+  });
+  return runs.map((r) => (r.length === 1 ? SHORT_DAYS[r[0]] : `${SHORT_DAYS[r[0]]}–${SHORT_DAYS[r[r.length - 1]]}`));
+}
+// "Mon–Wed", "Sun–Tue", "Mon, Wed and Fri". Pass the days in the order they are eaten (unit.order).
+export function daysText(days) { return listText(dayRuns(days)); }
+export function unitName(days) { return daysText(days); }
+
+// The weekday a stretch starts on. A stretch is a weekly pattern, and normally it starts on its
+// first weekday. One that touches both ends of the week in a single unbroken run — Sun–Tue, or
+// Sat + Mon around a day off — runs over the weekend instead: it starts after its one gap. (Days
+// off never break a run; a stretch that holds every planned day is a plain Mon–Sun week.)
+export function unitStart(active, excluded) {
+  const first = Math.min(...active);
+  const planned = [];
+  for (let d = 0; d < 7; d++) if (!(excluded || []).includes(d)) planned.push(d);
+  if (active.length >= planned.length) return first;
+  const isIn = (d) => active.includes(d);
+  const starts = planned.filter((d, i) => isIn(d) && !isIn(planned[(i + planned.length - 1) % planned.length]));
+  return starts.length === 1 && isIn(planned[0]) && isIn(planned[planned.length - 1]) ? starts[0] : first;
 }
 
-// The units the user plans against: one per group plus each ungrouped day; free days dropped.
+// The units the user plans against: one per group plus each ungrouped day; days off dropped.
+// `days` are its weekdays Mon-first, `lead` the lowest (the key cook days and meal counts are
+// stored under), `start` the weekday it begins on and `order` its days from there — the same as
+// `days` unless the stretch runs over the weekend.
 export function planningUnits(groups, excluded, mealCounts) {
   const units = [];
   const seen = {};
+  const make = (key, groupIndex, active) => {
+    const days = active.slice().sort((a, b) => a - b);
+    const lead = days[0];
+    const start = unitStart(days, excluded);
+    const order = [];
+    for (let k = 0; k < 7; k++) { const d = (start + k) % 7; if (days.includes(d)) order.push(d); }
+    return { key, groupIndex, name: unitName(order), days, order, start, lead, meals: mealCountFor(mealCounts, lead) };
+  };
   (groups || []).forEach((g, gi) => {
     const active = g.filter((d) => !excluded.includes(d));
     if (!active.length) return;
     active.forEach((d) => { seen[d] = true; });
-    const lead = Math.min(...active);
-    units.push({ key: `g${gi}`, groupIndex: gi, name: unitName(active), days: active, lead, meals: mealCountFor(mealCounts, lead) });
+    units.push(make(`g${gi}`, gi, active));
   });
   for (let d = 0; d < 7; d++) {
     if (seen[d] || excluded.includes(d)) continue;
-    units.push({ key: `d${d}`, groupIndex: -1, name: SHORT_DAYS[d], days: [d], lead: d, meals: mealCountFor(mealCounts, d) });
+    units.push(make(`d${d}`, -1, [d]));
   }
   units.sort((a, b) => a.lead - b.lead);
   return units;
@@ -122,10 +153,10 @@ export function planningUnits(groups, excluded, mealCounts) {
 export function unitForDay(units, d) { return units.find((u) => u.days.includes(d)) || null; }
 
 // The cook day shown for a unit: the one picked in Week setup, else the day before shared meals start
-// (cook Sunday for Mon–Wed). A day on its own has none until one is picked. Stored under the unit's
-// first day; NO_COOK_DAY = "none", on purpose.
+// (cook Sunday for Mon–Wed, Saturday for Sun–Tue). A day on its own has none until one is picked.
+// Stored under the unit's lowest weekday; NO_COOK_DAY = "none", on purpose.
 export const NO_COOK_DAY = -1;
-export function autoCookDay(unit) { return unit && unit.days.length > 1 ? (unit.lead + 6) % 7 : null; }
+export function autoCookDay(unit) { return unit && unit.days.length > 1 ? ((unit.start ?? unit.lead) + 6) % 7 : null; }
 export function cookDayFor(unit, cookDays) {
   if (!unit) return null;
   const v = cookDays ? cookDays[unit.lead] : null;
@@ -183,25 +214,57 @@ export function groupSnapshot(groups) {
   return out;
 }
 
-// Days that share di's group in the CURRENT plan (includes di), based on the generation-time
-// snapshot so an edit propagates to exactly the days the user sees grouped. Days generated in
-// different batches (`gen`) are never members of each other, even with the same group index: a
-// window that starts on Tuesday plans Tue–Wed together and leaves Monday's older plan alone.
-// Members must also hold the same meals as di, so days that drifted apart are never edited as one.
-function sameMealNames(a, b) {
+// A plan-time batch: the days generated (or loaded) together as one stretch. `gen` is the
+// generation, `run` the first date of that stretch — two Sun–Tue stretches made by one Generate
+// share a week document, a group index and a `gen`, and only `run` tells them apart.
+export function sameBatch(a, b) {
+  return !!a && !!b && a.groupIndex === b.groupIndex && (a.gen || null) === (b.gen || null) && (a.run || null) === (b.run || null);
+}
+export function sameMealNames(a, b) {
   if (!a || !b) return false;
   const am = a.meals || [], bm = b.meals || [];
   return am.length === bm.length && am.every((m, i) => m.name === bm[i].name);
 }
+// Days that share di's plan inside ONE week document (includes di), from the generation-time
+// snapshot, so an edit reaches exactly the days the user sees grouped. Days from different batches
+// are never members of each other, even with the same group index: a window that starts on Tuesday
+// plans Tue–Wed together and leaves Monday's older plan alone. Members must also hold the same
+// meals as di, so days that drifted apart are never edited as one.
 export function planGroupMembers(days, planGroups, di) {
   const entry = planGroups && planGroups[di];
   if (!entry || !days) return [di];
   const members = [];
   for (let d = 0; d < 7; d++) {
-    const e = planGroups[d];
-    if (e && e.groupIndex === entry.groupIndex && (e.gen || null) === (entry.gen || null) && days[d] && (d === di || sameMealNames(days[d], days[di]))) members.push(d);
+    if (sameBatch(planGroups[d], entry) && days[d] && (d === di || sameMealNames(days[d], days[di]))) members.push(d);
   }
   return members.length ? members : [di];
+}
+// The same, across week documents: [{ ws, di }] in date order, the day itself included. A stretch
+// that runs over the weekend lives in two documents; they join through `run`, which generating and
+// loading write. Older plans carry none and stay inside their own week.
+export function batchMembers(weeks, ws, di) {
+  const doc = weeks && weeks[ws];
+  if (!doc || !doc.days || !doc.days[di]) return [{ ws, di }];
+  const out = planGroupMembers(doc.days, doc.groups, di).map((d) => ({ ws, di: d }));
+  const entry = doc.groups && doc.groups[di];
+  if (entry && entry.run) {
+    Object.keys(weeks).forEach((ws2) => {
+      const w = weeks[ws2];
+      if (ws2 === ws || !w || !w.days || !w.groups) return;
+      for (let d = 0; d < 7; d++) if (sameBatch(w.groups[d], entry) && sameMealNames(w.days[d], doc.days[di])) out.push({ ws: ws2, di: d });
+    });
+  }
+  return out.sort((a, b) => (a.ws === b.ws ? a.di - b.di : a.ws < b.ws ? -1 : 1));
+}
+export function cloneDayTo(day, di) { const c = JSON.parse(JSON.stringify(day)); c.day = di; return c; }
+// The cook day of a batch that is already on the calendar, from one of its days: Week setup's
+// while the batch still fits one stretch there; otherwise — the setup changed since it was planned
+// — the day before the batch starts. A day on its own has none unless one was picked.
+export function batchCookDay(weeks, units, cookDays, ws, di) {
+  const wds = batchMembers(weeks, ws, di).map((m) => m.di);
+  const unit = unitForDay(units, wds[0]);
+  if (unit && wds.every((d) => unit.days.includes(d))) return cookDayFor(unit, cookDays);
+  return wds.length > 1 ? (wds[0] + 6) % 7 : null;
 }
 
 // ---------- solving ----------
@@ -350,13 +413,13 @@ export function generateWeek({ T, overrides, groups, excluded, mealCounts }) {
   return { days: densify(p), groups: groupSnapshot(groups) };
 }
 
-// Regenerate the given days of one week, keeping every other day. `expand` (the per-unit
-// "Regenerate Mon–Wed" button) widens the selection to full groups; a rolling window passes
-// expand:false so a group only partly inside the window plans just its in-window days (the
-// solver still treats them as one shared plan). Kept days and `seedNames` (recipes already used
-// elsewhere in the same generation) seed the week tracker so nothing is duplicated. `gen` tags
-// the regenerated days as one batch for planGroupMembers.
-export function regenerateDays({ days, planGroups, selection, T, overrides, groups, excluded, mealCounts, expand = true, seedNames = null, gen = null }) {
+// Regenerate the given days of one week, keeping every other day. `groups` says which of them
+// share one plan in this call (the app passes the batches it is filling, see fuel/batches.js);
+// `expand` widens the selection to those full groups. Kept days and `seedNames` (recipes already
+// used elsewhere in the same generation) seed the week tracker so nothing is duplicated. `entries`
+// { di: batch entry | null } is what gets written to the plan's groups for the regenerated days;
+// without it they are tagged with their group index and `gen`.
+export function regenerateDays({ days, planGroups, selection, T, overrides, groups, excluded, mealCounts, expand = true, seedNames = null, gen = null, entries = null }) {
   const regenSet = new Set();
   selection.forEach((di) => {
     if (!expand) { if (!excluded.includes(di)) regenSet.add(di); return; }
@@ -378,7 +441,8 @@ export function regenerateDays({ days, planGroups, selection, T, overrides, grou
   const names = [];
   regenSet.forEach((d) => {
     const gi = findDayGroup(groups, d);
-    if (gi !== -1) nextGroups[d] = gen ? { groupIndex: gi, gen } : { groupIndex: gi }; else delete nextGroups[d];
+    if (entries) { if (entries[d]) nextGroups[d] = { ...entries[d] }; else delete nextGroups[d]; }
+    else if (gi !== -1) nextGroups[d] = gen ? { groupIndex: gi, gen } : { groupIndex: gi }; else delete nextGroups[d];
     if (nextDays[d]) nextDays[d].meals.forEach((m) => names.push(m.name));
   });
   return { days: nextDays, groups: nextGroups, regenSet: Array.from(regenSet), names };

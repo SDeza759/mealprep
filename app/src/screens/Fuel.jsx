@@ -10,7 +10,8 @@ import { savedDays } from '../fuel/saved.js';
 import { useSettings, useRangeActions } from '../fuel/hooks.js';
 import { useSelectedDate } from '../fuel/selection.js';
 import { parseIso } from '../fuel/dates.js';
-import { fmtRange, plural } from '../fuel/common.js';
+import { fmtRange, fmtDayNum, plural } from '../fuel/common.js';
+import * as ops from '../core/planOps.js';
 
 const VIEWS = [
   { value: 'plan', label: 'Plan', path: '/fuel', end: true },
@@ -25,26 +26,32 @@ export default function Fuel() {
   const desktop = useIsDesktop();
   const [date, setDate] = useSelectedDate();
   const [settings, patchSettings] = useSettings();
-  const { generateRange, plannedCount, filledCount, clearRange, savedLanding, loadSaved } = useRangeActions();
+  const { rangeFor, generatePreview, generateRange, filledCount, clearRange, savedLanding, loadSaved } = useRangeActions();
   const toast = useToast();
-  const [confirm, setConfirm] = useState(null); // { from, planned }
+  const [confirm, setConfirm] = useState(null); // { from, replaced, kept, days }
   const [saveOpen, setSaveOpen] = useState(false);
   const [loadOpen, setLoadOpen] = useState(false);
   const [confirmLoad, setConfirmLoad] = useState(null); // { entry, taken, span, one }
   const [confirmClear, setConfirmClear] = useState(false);
   const current = VIEWS.some((v) => v.value === view) ? view : 'plan';
   const n = settings.planDays || 7;
-  // Generate and Clear act on the same dates: n days from the selected day (the band on the calendar).
-  const range = fmtRange(date, n);
+  // Generate and Clear act on the same dates (the band on the calendar): n days from the selected
+  // day, run on to the end of the last batch they cut into — days that share meals stay together.
+  const eff = rangeFor(date, n);
+  const range = fmtRange(date, eff.n);
 
-  // Generate n days from the selected day. Days that already hold meals are replaced only after
-  // a confirmation.
+  // Generate from the selected day. Days that already hold meals are replaced only after a
+  // confirmation; a batch that started before the selected day and is already planned is left alone.
   const startGenerate = () => {
-    const planned = plannedCount(date, n);
-    if (planned > 0) { setConfirm({ from: date, planned }); return; }
+    const p = generatePreview(date, n);
+    if (p.replaced > 0) { setConfirm({ from: date, replaced: p.replaced, kept: p.kept, days: p.range.n }); return; }
     generate(date);
   };
-  const generate = (from) => { if (generateRange(from, n)) toast(`Planned ${fmtRange(from, n)}.`, { kind: 'ok' }); };
+  const generate = (from) => {
+    const r = generateRange(from, n);
+    if (r) toast(`Planned ${fmtRange(from, r.n)}.${r.extra > 0 && r.tail ? ` ${plural(r.extra, 'extra day')} to keep ${r.tail.name} together.` : ''}`, { kind: 'ok' });
+  };
+  const keptNote = (kept) => (kept && kept.length ? ` ${ops.listText(kept.map(fmtDayNum))} ${kept.length === 1 ? 'keeps its meals — it shares them' : 'keep their meals — they share them'} with the days before.` : '');
   // Load a saved plan from the selected day. Days that already hold meals are replaced only after a
   // confirmation, like Generate.
   const spanOf = (isos) => fmtRange(isos[0], Math.round((parseIso(isos[isos.length - 1]) - parseIso(isos[0])) / 86400000) + 1);
@@ -64,14 +71,14 @@ export default function Fuel() {
     <>
       <Stepper value={n} onChange={(v) => patchSettings({ planDays: v })} min={1} max={28} unit="days" unitOne="day" ariaLabel="Days to plan" />
       <Button variant="primary" size={desktop ? undefined : 'sm'} icon={desktop ? 'refresh' : undefined} onClick={startGenerate}
-        title={`Plan ${fmtRange(date, n)}`}>
-        {desktop ? `Generate ${fmtRange(date, n)}` : 'Generate'}
+        title={`Plan ${range}`}>
+        {desktop ? `Generate ${range}` : 'Generate'}
       </Button>
       <MenuButton label="More plan actions" title="Plan" items={[
         { label: 'Save plan', icon: 'bookmark', onClick: () => setSaveOpen(true) },
         { label: 'Load plan', icon: 'download', onClick: () => setLoadOpen(true) },
         'sep',
-        { label: `Clear ${range}`, icon: 'trash', danger: true, disabled: !filledCount(date, n), onClick: () => setConfirmClear(true) },
+        { label: `Clear ${range}`, icon: 'trash', danger: true, disabled: !filledCount(date, eff.n), onClick: () => setConfirmClear(true) },
       ]} />
     </>
   );
@@ -86,16 +93,16 @@ export default function Fuel() {
       {current === 'grocery' && <GroceryView />}
       {current === 'recipes' && <RecipesView />}
       {current === 'log' && <HistoryView onOpenDay={(iso) => { setDate(iso); navigate('/'); }} />}
-      {saveOpen && <SavePlanSheet onClose={() => setSaveOpen(false)} from={date} n={n} />}
+      {saveOpen && <SavePlanSheet onClose={() => setSaveOpen(false)} from={date} n={Math.min(eff.n, 28)} />}
       {loadOpen && <LoadPlanSheet onClose={() => setLoadOpen(false)} from={date} onLoad={startLoad} />}
-      <Confirm open={!!confirm} onClose={() => setConfirm(null)} title={confirm ? `Replace ${plural(confirm.planned, 'planned day')}?` : ''} confirmLabel="Replace"
+      <Confirm open={!!confirm} onClose={() => setConfirm(null)} title={confirm ? `Replace ${plural(confirm.replaced, 'planned day')}?` : ''} confirmLabel="Replace"
         onConfirm={() => { if (confirm) generate(confirm.from); }}
-        body={confirm ? `${fmtRange(confirm.from, n)} gets a fresh plan; portions and fresh/batch choices on those days reset. Anything already checked off stays in History.` : ''} />
+        body={confirm ? `${fmtRange(confirm.from, confirm.days)} gets a fresh plan; portions and fresh/batch choices on those days reset.${keptNote(confirm.kept)} Anything already checked off stays in History.` : ''} />
       <Confirm open={!!confirmLoad} onClose={() => setConfirmLoad(null)} title={confirmLoad ? `Replace ${plural(confirmLoad.taken, 'planned day')}?` : ''} confirmLabel="Load plan"
         onConfirm={() => { if (confirmLoad) doLoad(confirmLoad.entry); }}
         body={confirmLoad ? `“${confirmLoad.entry.name}” goes onto ${confirmLoad.span}; portions and fresh/batch choices on ${confirmLoad.one ? 'that day' : 'those days'} reset. Anything already checked off stays in History.` : ''} />
-      <Confirm open={confirmClear} onClose={() => setConfirmClear(false)} title={`Clear ${range}?`} confirmLabel={n === 1 ? 'Clear day' : 'Clear days'} danger
-        onConfirm={() => clearRange(date, n)} body={`Every meal and portion on ${n === 1 ? 'that day' : 'those days'} comes off the plan. Anything already checked off stays in History, and Generate can fill ${n === 1 ? 'it' : 'them'} again.`} />
+      <Confirm open={confirmClear} onClose={() => setConfirmClear(false)} title={`Clear ${range}?`} confirmLabel={eff.n === 1 ? 'Clear day' : 'Clear days'} danger
+        onConfirm={() => clearRange(date, eff.n)} body={`Every meal and portion on ${eff.n === 1 ? 'that day' : 'those days'} comes off the plan. Anything already checked off stays in History, and Generate can fill ${eff.n === 1 ? 'it' : 'them'} again.`} />
     </div>
   );
 }

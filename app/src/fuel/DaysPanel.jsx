@@ -10,26 +10,18 @@ import { SHORT, plural } from './common.js';
 // things about the whole week — meals a day, how often the meals change, which days are free — and
 // draws the week those answers give. Tapping a stretch of that week opens its own days, meals a day
 // and cook day — that is how an uneven week is built (Mon–Tue, then Wed–Fri), and "Custom" in the
-// second question leads straight to it. Changes shape what gets generated next; days already
-// planned keep their meals.
+// second question leads straight to it. A stretch may run over the weekend (Sun–Tue): it is one
+// stretch, drawn as one tile. Changes shape what gets generated next; days already planned keep
+// their meals.
 
-const listText = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-// Weekdays as runs: [0,1,2] → ["Mon–Wed"], [0,2] → ["Mon", "Wed"].
-function dayRuns(days) {
-  const runs = [];
-  days.slice().sort((a, b) => a - b).forEach((d) => {
-    const r = runs[runs.length - 1];
-    if (r && d === r[r.length - 1] + 1) r.push(d); else runs.push([d]);
-  });
-  return runs.map((r) => (r.length === 1 ? SHORT[r[0]] : `${SHORT[r[0]]}–${SHORT[r[r.length - 1]]}`));
-}
+const { listText, dayRuns, daysText } = ops;
 
-// The setup in one line: meals a day, then which days share meals and which are free.
+// The setup in one line: meals a day, then which days share meals and which are off.
 export function setupSummary(units, excluded) {
   if (!units.length) return { meals: 'Every day is a day off', pattern: 'nothing gets planned' };
   const counts = [...new Set(units.map((u) => u.meals))].sort((a, b) => a - b);
   const meals = counts.length === 1 ? `${plural(counts[0], 'meal')} a day` : `${counts[0]}–${counts[counts.length - 1]} meals a day`;
-  const shared = units.filter((u) => u.days.length > 1).map((u) => dayRuns(u.days));
+  const shared = units.filter((u) => u.days.length > 1).map((u) => dayRuns(u.order));
   const parts = [];
   if (shared.length === 1) parts.push(`${listText(shared[0])} share meals`);
   else if (shared.length > 1) {
@@ -39,20 +31,24 @@ export function setupSummary(units, excluded) {
   return { meals, pattern: parts.join(', ') };
 }
 
-// Runs of consecutive weekdays that belong to the same unit (or are free), for the bar.
+// The bar: runs of neighbouring weekdays that belong to the same stretch (or are off), each with
+// the column it starts in. It runs Monday to Sunday — unless a stretch runs over the weekend
+// (Sun–Tue): then the bar starts where that stretch starts, so no stretch is drawn in two halves.
 function segments(units, excluded) {
+  const over = units.find((u) => u.start !== u.lead);
+  const first = over ? over.start : 0;
   const keyOf = (d) => (excluded.includes(d) ? 'free' : (ops.unitForDay(units, d) || { key: `d${d}` }).key);
   const out = [];
-  for (let d = 0; d < 7; d++) {
-    const k = keyOf(d);
+  for (let k = 0; k < 7; k++) {
+    const d = (first + k) % 7;
+    const key = keyOf(d);
     const last = out[out.length - 1];
-    if (last && last.key === k) last.days.push(d); else out.push({ key: k, days: [d] });
+    if (last && last.key === key) last.days.push(d); else out.push({ key, days: [d], col: k + 1 });
   }
   return out.map((s) => ({ ...s, unit: s.key === 'free' ? null : ops.unitForDay(units, s.days[0]) }));
 }
 
 const EVERY_LABELS = { 1: 'Day', 2: '2 days', 3: '3 days', 4: '4 days', 7: 'Week' };
-const daysText = (days) => listText(dayRuns(days));
 
 // Seven weekday toggles in a row.
 function DayToggles({ label, isOn, onToggle }) {
@@ -74,14 +70,14 @@ function WeekBar({ units, excluded, cookDays, selUnit, onPick, wide }) {
       {segments(units, excluded).map((s) => {
         const len = s.days.length;
         const name = len === 1 ? SHORT[s.days[0]] : `${SHORT[s.days[0]]}–${SHORT[s.days[len - 1]]}`;
-        const style = { gridColumn: `${s.days[0] + 1} / span ${len}`, padding: len === 1 ? '6px 7px' : undefined };
+        const style = { gridColumn: `${s.col} / span ${len}`, padding: len === 1 ? '6px 7px' : undefined };
         if (!s.unit) {
           return <div key={s.days[0]} className="wk-seg free" style={style}><span className="wk-seg-name">{name}</span><span className="wk-seg-sub">Off</span></div>;
         }
         const u = s.unit;
         const shared = u.days.length > 1;
         const cook = ops.cookDayFor(u, cookDays);
-        const elsewhere = u.days.filter((d) => !s.days.includes(d)); // the same meals, drawn in another tile
+        const elsewhere = u.order.filter((d) => !s.days.includes(d)); // the same meals, drawn in another tile
         const what = mixed ? plural(u.meals, 'meal') : shared ? 'Same meals' : 'Own meals';
         let sub;
         if (!wide) sub = len === 1 ? null : mixed ? what : cook != null ? `Cook ${SHORT[cook]}` : what;
@@ -89,7 +85,7 @@ function WeekBar({ units, excluded, cookDays, selUnit, onPick, wide }) {
         else if (len > 1) sub = cook != null ? `${what} · cook ${SHORT[cook]}` : what;
         else sub = mixed ? what : cook != null ? `Cook ${SHORT[cook]}` : what;
         const on = !!selUnit && selUnit.key === u.key;
-        const tip = `${shared ? `${daysText(u.days)} share meals` : `${DAYS_NAMES[s.days[0]]} has its own meals`}, ${plural(u.meals, 'meal')} a day${cook != null ? `, cooked on ${DAYS_NAMES[cook]}` : ''}`;
+        const tip = `${shared ? `${daysText(u.order)} share meals` : `${DAYS_NAMES[s.days[0]]} has its own meals`}, ${plural(u.meals, 'meal')} a day${cook != null ? `, cooked on ${DAYS_NAMES[cook]}` : ''}`;
         return (
           <button key={s.days[0]} type="button" className={cx('wk-seg', on && 'sel')} style={style} aria-pressed={on} aria-label={tip} title={tip} onClick={() => onPick(s.days[0])}>
             <span className="wk-seg-name">{name}</span>
@@ -191,7 +187,7 @@ export default function DaysPanel() {
   if (strained.length) {
     const per = Math.round(T.calories / strained[0].meals);
     const tail = `${per > ops.DAY_STRAIN.high ? 'is a lot for one sitting' : 'is very little'} — these days may land off target.`;
-    strainText = strained.length === units.length ? `About ${per} kcal a meal ${tail}` : `${daysText(strained.flatMap((u) => u.days))}: about ${per} kcal a meal ${tail}`;
+    strainText = strained.length === units.length ? `About ${per} kcal a meal ${tail}` : `${daysText(strained.flatMap((u) => u.days).sort(byNum))}: about ${per} kcal a meal ${tail}`;
   }
 
   const everyOptions = [...ops.EVERY_CHOICES.map((n) => ({ value: n, label: EVERY_LABELS[n] })), { value: 'custom', label: 'Custom', title: 'Combine the days yourself' }];
@@ -230,14 +226,14 @@ export default function DaysPanel() {
         <span className="wk-label">Your week{!selUnit && units.length > 0 && <span className="wk-hint">Tap a day to combine it with others</span>}</span>
         <WeekBar units={units} excluded={dg.excluded} cookDays={dg.cookDays} selUnit={selUnit} wide={wide}
           onPick={(d) => setSel(selUnit && selUnit.days.includes(d) ? null : d)} />
-        {others.length > 0 && <span className="small muted">{others.map((u, i) => `${i ? u.meals : plural(u.meals, 'meal')}${i ? '' : ' a day'} on ${daysText(u.days)}`).join(', ')}.</span>}
+        {others.length > 0 && <span className="small muted">{others.map((u, i) => `${i ? u.meals : plural(u.meals, 'meal')}${i ? '' : ' a day'} on ${daysText(u.order)}`).join(', ')}.</span>}
       </div>
 
       {selUnit && (
-        <div className="wk-more" role="group" aria-label={`${daysText(selUnit.days)} only`}>
+        <div className="wk-more" role="group" aria-label={`${daysText(selUnit.order)} only`}>
           <div className="hstack between" style={{ gap: 12 }}>
             <div className="stack-xs">
-              <span className="strong">{selUnit.days.length > 1 ? daysText(selUnit.days) : DAYS_NAMES[selUnit.days[0]]}</span>
+              <span className="strong">{selUnit.days.length > 1 ? daysText(selUnit.order) : DAYS_NAMES[selUnit.days[0]]}</span>
               <span className="small muted">{selUnit.days.length > 1 ? 'These days share the same meals' : 'Has its own meals — pick the days to share them with'}</span>
             </div>
             <IconButton icon="x" size="sm" label="Close" onClick={() => setSel(null)} />
@@ -249,11 +245,11 @@ export default function DaysPanel() {
             </div>
             <div className="wk-field inline">
               <span className="wk-label">Meals a day</span>
-              <Stepper value={selUnit.meals} onChange={(v) => setStretchMeals(selUnit, v)} min={ops.MIN_MEALS} max={ops.MAX_MEALS} unit="meals" unitOne="meal" ariaLabel={`Meals a day, ${daysText(selUnit.days)}`} />
+              <Stepper value={selUnit.meals} onChange={(v) => setStretchMeals(selUnit, v)} min={ops.MIN_MEALS} max={ops.MAX_MEALS} unit="meals" unitOne="meal" ariaLabel={`Meals a day, ${daysText(selUnit.order)}`} />
             </div>
             <div className="wk-field inline">
               <span className="wk-label">Cook day</span>
-              <select className="input sm" style={{ width: 150 }} value={cookNow == null ? '' : String(cookNow)} onChange={(e) => setCook(selUnit, e.target.value)} aria-label={`Cook day for ${daysText(selUnit.days)}`}>
+              <select className="input sm" style={{ width: 150 }} value={cookNow == null ? '' : String(cookNow)} onChange={(e) => setCook(selUnit, e.target.value)} aria-label={`Cook day for ${daysText(selUnit.order)}`}>
                 <option value="">No cook day</option>
                 {DAYS_NAMES.map((nm, i) => <option key={i} value={i}>{nm}</option>)}
               </select>

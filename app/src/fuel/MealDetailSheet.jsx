@@ -3,11 +3,11 @@ import { DAYS_NAMES, RECIPE_COOKING_DATA, round1 } from '../core/index.js';
 import { fmtInt } from '../core/display.js';
 import { Sheet, Button, IconButton, Stepper, Toggle, Check, Section, Group, Row, Icon } from '../ui/index.jsx';
 import { MACROS, fmtShortDate, fmtDaySpan } from './common.js';
-import { parseIso } from './dates.js';
-import { useFavorites, useSettings, useDayGroups, useUnits, useLog } from './hooks.js';
+import { parseIso, weekStartOf } from './dates.js';
+import { useFavorites, useSettings, useDayGroups, useUnits, useLog, usePlansDoc } from './hooks.js';
 import { eatenOn } from './log.js';
 import { addDaysIso } from './dates.js';
-import { unitForDay, cookDayFor } from '../core/planOps.js';
+import { batchCookDay } from '../core/planOps.js';
 import { amountParts } from './amounts.js';
 
 export function MacroTiles({ m }) {
@@ -73,13 +73,16 @@ export function Steps({ cook }) {
 }
 
 // One planned meal. mode 'home' logs (eaten); mode 'plan' edits — cook ahead or fresh, per-day eaten
-// and portions, swap, remove. `days` lists the block's days ({ di, iso }) for the per-day rows.
-export default function MealDetailSheet({ mode = 'plan', planDoc, di, mi, iso, days, onClose, actions, onSwap }) {
+// and portions, swap, remove. `days` lists the block's days ({ ws, di, iso }) for the per-day rows; a
+// block can run over the weekend into the next week document, so each row reads its own through
+// `docFor(ws)` and writes through `actionsFor(ws)`.
+export default function MealDetailSheet({ mode = 'plan', planDoc, di, mi, iso, days, onClose, actions, onSwap, docFor, actionsFor }) {
   const [favorites, toggleFav] = useFavorites();
   const [settings] = useSettings();
   const [dg] = useDayGroups();
   const units = useUnits();
   const log = useLog();
+  const [plans] = usePlansDoc();
   const day = planDoc && planDoc.days[di];
   const meal = day && day.meals[mi];
   if (!meal) return null;
@@ -87,14 +90,18 @@ export default function MealDetailSheet({ mode = 'plan', planDoc, di, mi, iso, d
   const isFresh = planDoc.tags[key] === 'fresh';
   const cook = RECIPE_COOKING_DATA[meal.originalName];
   const isFav = !!favorites[meal.originalName];
-  const unit = unitForDay(units, di);
-  const cookDay = cookDayFor(unit, dg.cookDays);
+  const cookDay = batchCookDay(plans.weeks, units, dg.cookDays, planDoc.weekStart || (iso ? weekStartOf(iso) : null), di);
   const cookName = cookDay != null ? DAYS_NAMES[cookDay] : null;
   const list = days && days.length ? days : [{ di, iso }];
   const when = list.length > 1 && list[0].iso ? fmtDaySpan(list[0].iso, list[list.length - 1].iso) : list[0].iso ? fmtShortDate(parseIso(list[0].iso)) : DAYS_NAMES[di];
-  const isoOf = (d) => (planDoc.weekStart ? addDaysIso(planDoc.weekStart, d) : null);
-  const eatenAt = (d) => { const iso = isoOf(d); return !!iso && !!eatenOn(log, iso, planDoc.days[d]).slots[mi]; };
-  const isEaten = eatenAt(di);
+  const rowDoc = (x) => (x.ws && docFor ? docFor(x.ws) : planDoc);
+  const rowActions = (x) => (x.ws && actionsFor ? actionsFor(x.ws) : actions);
+  const eatenAt = (x) => {
+    const doc = rowDoc(x);
+    const when = x.iso || (doc.weekStart ? addDaysIso(doc.weekStart, x.di) : null);
+    return !!when && !!eatenOn(log, when, doc.days[x.di]).slots[mi];
+  };
+  const isEaten = eatenAt({ di, iso });
 
   const footer = mode === 'home'
     ? <Button block variant={isEaten ? 'secondary' : 'primary'} icon={isEaten ? 'checkCircle' : 'check'} onClick={() => actions.toggleEaten(di, mi)}>{isEaten ? 'Eaten' : 'Mark eaten'}</Button>
@@ -120,13 +127,14 @@ export default function MealDetailSheet({ mode = 'plan', planDoc, di, mi, iso, d
           <Section label={list.length > 1 ? 'Days' : 'Day'} right={<span className="tiny muted">Eaten · portions</span>}>
             <Group>
               {list.map((x) => {
-                const k = `${x.di}-${mi}`;
-                const portions = planDoc.servings[k] || 1;
-                const eaten = eatenAt(x.di);
+                const doc = rowDoc(x);
+                const act = rowActions(x);
+                const portions = (doc.servings && doc.servings[`${x.di}-${mi}`]) || 1;
+                const eaten = eatenAt(x);
                 return (
-                  <Row key={x.di} compact leading={<Check on={eaten} onChange={() => actions.toggleEaten(x.di, mi)} label={`Eaten on ${DAYS_NAMES[x.di]}`} />}
+                  <Row key={x.iso || x.di} compact leading={<Check on={eaten} onChange={() => act.toggleEaten(x.di, mi)} label={`Eaten on ${DAYS_NAMES[x.di]}`} />}
                     title={x.iso ? fmtShortDate(parseIso(x.iso)) : DAYS_NAMES[x.di]} sub={eaten ? 'Eaten' : null}
-                    trailing={<Stepper value={portions} onChange={(v) => actions.setServing(x.di, mi, v)} min={1} max={12} unit="portions" unitOne="portion" ariaLabel={`Portions on ${DAYS_NAMES[x.di]}`} />} />
+                    trailing={<Stepper value={portions} onChange={(v) => act.setServing(x.di, mi, v)} min={1} max={12} unit="portions" unitOne="portion" ariaLabel={`Portions on ${DAYS_NAMES[x.di]}`} />} />
                 );
               })}
             </Group>

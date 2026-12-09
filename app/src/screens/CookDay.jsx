@@ -4,7 +4,7 @@ import { DAYS_NAMES, RECIPE_COOKING_DATA } from '../core/index.js';
 import * as ops from '../core/planOps.js';
 import { fmtInt, spiceDisplay } from '../core/display.js';
 import { Group, Row, Section, Button, IconButton, Check, Empty, PageHead, Icon, cx, useIsDesktop } from '../ui/index.jsx';
-import { useWeekPlan, useDayGroups, useUnits, useSettings } from '../fuel/hooks.js';
+import { usePlansDoc, useDayGroups, useUnits, useSettings } from '../fuel/hooks.js';
 import { groceryParts } from '../fuel/amounts.js';
 import { SHORT, plural } from '../fuel/common.js';
 
@@ -31,20 +31,23 @@ export default function CookDay() {
   const navigate = useNavigate();
   const desktop = useIsDesktop();
   const units = useUnits();
-  const [planDoc, setPlanDoc] = useWeekPlan(weekStart);
+  const [plans, setPlans] = usePlansDoc();
+  const planDoc = (plans.weeks && plans.weeks[weekStart]) || null;
   const [dg] = useDayGroups();
   const [settings] = useSettings();
   const [timer, setTimer] = useState(null); // { endAt, total }
   const [, setTick] = useState(0);
   useEffect(() => { if (!timer) return undefined; const t = setInterval(() => setTick((x) => x + 1), 500); return () => clearInterval(t); }, [timer]);
 
-  // The route names a day of the week; the batch is that day's plan group — the days that really
-  // share its meals (same group and generation). Older links named a settings unit ("g0", "d3").
+  // The route names a day; the batch is every day that really shares its meals — the same batch,
+  // which can run over the weekend into the next week document. Older links named a settings unit
+  // ("g0", "d3"). Progress is kept with the batch's first day.
   const leadDi = /^\d$/.test(param || '') ? Number(param) : ((units.find((u) => u.key === param) || {}).lead ?? -1);
   const leadDay = planDoc && leadDi >= 0 ? planDoc.days[leadDi] : null;
-  const members = useMemo(() => (leadDay ? ops.planGroupMembers(planDoc.days, planDoc.groups, leadDi) : []), [planDoc, leadDay, leadDi]);
-  const progressKey = members.length ? `day${Math.min(...members)}` : 'none';
-  const unit = leadDi >= 0 ? ops.unitForDay(units, leadDi) : null;
+  const members = useMemo(() => (leadDay ? ops.batchMembers(plans.weeks, weekStart, leadDi) : []), [plans, weekStart, leadDay, leadDi]);
+  const home = members[0] || { ws: weekStart, di: leadDi };
+  const homeDoc = (plans.weeks && plans.weeks[home.ws]) || null;
+  const progressKey = members.length ? `day${home.di}` : 'none';
 
   const batch = useMemo(() => {
     if (!leadDay) return [];
@@ -53,11 +56,15 @@ export default function CookDay() {
       if (planDoc.tags[`${leadDi}-${mi}`] === 'fresh') return;
       let portions = 0;
       const days = [];
-      members.forEach((d) => { const dd = planDoc.days[d]; if (dd && dd.meals[mi] && dd.meals[mi].name === meal.name) { portions += planDoc.servings[`${d}-${mi}`] || 1; days.push(d); } });
+      members.forEach((m) => {
+        const w = plans.weeks[m.ws];
+        const dd = w && w.days[m.di];
+        if (dd && dd.meals[mi] && dd.meals[mi].name === meal.name) { portions += (w.servings && w.servings[`${m.di}-${mi}`]) || 1; days.push(m.di); }
+      });
       out.push({ meal, mi, portions, days, cook: RECIPE_COOKING_DATA[meal.originalName] });
     });
     return out;
-  }, [leadDay, members, planDoc, leadDi]);
+  }, [leadDay, members, plans, planDoc, leadDi]);
 
   const merged = useMemo(() => {
     const map = {};
@@ -72,7 +79,7 @@ export default function CookDay() {
   const steps = useMemo(() => batch.flatMap(({ meal, mi, portions, cook }) => (cook && cook.steps ? cook.steps : ['No written steps for this recipe — cook it the way you know.'])
     .map((text, i) => ({ recipe: meal.name, mi, portions, text, minutes: stepMinutes(text), n: i + 1, of: cook && cook.steps ? cook.steps.length : 1 }))), [batch]);
 
-  const progress = (planDoc && planDoc.cook && planDoc.cook[progressKey]) || { step: 0, checked: {} };
+  const progress = (homeDoc && homeDoc.cook && homeDoc.cook[progressKey]) || { step: 0, checked: {} };
   const remaining = timer ? Math.max(0, (timer.endAt - Date.now()) / 1000) : null;
   const timerDone = !!timer && remaining <= 0;
   useEffect(() => { if (timerDone && navigator.vibrate) navigator.vibrate([200, 100, 200]); }, [timerDone]);
@@ -92,17 +99,18 @@ export default function CookDay() {
     );
   }
 
-  const setProgress = (fn) => setPlanDoc((prev) => {
-    if (!prev) return prev;
-    const cur = (prev.cook && prev.cook[progressKey]) || { step: 0, checked: {} };
-    return { ...prev, cook: { ...(prev.cook || {}), [progressKey]: fn(cur) } };
+  const setProgress = (fn) => setPlans((prev) => {
+    const w = prev && prev.weeks && prev.weeks[home.ws];
+    if (!w) return prev;
+    const cur = (w.cook && w.cook[progressKey]) || { step: 0, checked: {} };
+    return { ...prev, weeks: { ...prev.weeks, [home.ws]: { ...w, cook: { ...(w.cook || {}), [progressKey]: fn(cur) } } } };
   });
   const stepIdx = Math.min(progress.step, steps.length);
   const current = steps[stepIdx];
   const next = steps[stepIdx + 1];
   const allDone = stepIdx >= steps.length;
   const minutesLeft = steps.slice(stepIdx).reduce((s, st) => s + (st.minutes || 0), 0);
-  const cookOn = ops.cookDayFor(unit, dg.cookDays);
+  const cookOn = ops.batchCookDay(plans.weeks, units, dg.cookDays, weekStart, leadDi);
   const totalPortions = batch.reduce((s, b) => s + b.portions, 0);
   const checkedCount = merged.main.filter((it) => progress.checked[it.name]).length;
 
@@ -174,7 +182,7 @@ export default function CookDay() {
 
   return (
     <div className={cx('page', desktop && 'mid')}>
-      <PageHead back={backBtn} title={`${ops.unitName(members)} batch`}
+      <PageHead back={backBtn} title={`${ops.daysText(members.map((m) => m.di))} batch`}
         sub={`Cook day${cookOn != null ? ` · ${DAYS_NAMES[cookOn]}` : ''} · ${plural(batch.length, 'recipe')} · ${plural(totalPortions, 'portion')}`} />
       <div className="stack-sm">
         <div className="hstack between small">

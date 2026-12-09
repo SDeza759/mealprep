@@ -26,7 +26,7 @@ export function eatenDays(log, plans) {
 export function planRows(plans, excluded, fromIso, n) {
   const rows = [];
   let lastPlanned = -1;
-  for (let i = 0; i < 28; i++) {
+  for (let i = 0; i < Math.max(28, n); i++) {
     const iso = addDaysIso(fromIso, i);
     const ws = weekStartOf(iso);
     const di = weekdayIndex(iso);
@@ -39,23 +39,26 @@ export function planRows(plans, excluded, fromIso, n) {
   return rows;
 }
 
-// Consecutive rows that share one plan collapse into a block: same week document, same plan-time
-// group (groupIndex + generation batch), both planned. Runs of unplanned days collapse too, and so
-// do runs of free days. kind: 'plan' | 'empty' | 'free'.
+// Consecutive rows that share one plan collapse into a block: the same batch (group, generation
+// and run — see planOps.sameBatch), the same meals and fresh tags. A batch that runs over the weekend
+// sits in two week documents and is still one block. Runs of unplanned days collapse too, and so
+// do runs of days off. A day off that already holds meals shows them — a day off only changes what
+// gets generated next. kind: 'plan' | 'empty' | 'free'.
 export function planBlocks(rows) {
   const blocks = [];
-  // Same plan group AND the same meals: a block must never show one day's meals for another.
+  // Same batch AND the same meals: a block must never show one day's meals for another.
   const sameMeals = (x, y) => x.meals.length === y.meals.length && x.meals.every((m, i) => m.name === y.meals[i].name)
     && Math.round(x.totals.calories) === Math.round(y.totals.calories) && !!x.proteinShake === !!y.proteinShake;
   const sameGroup = (a, b) => {
-    if (a.ws !== b.ws || !a.planned || !b.planned || !a.doc || !a.doc.groups) return false;
-    const ea = a.doc.groups[a.di], eb = a.doc.groups[b.di];
-    const tags = a.doc.tags || {};
-    const sameTags = a.day.meals.every((_, mi) => (tags[`${a.di}-${mi}`] === 'fresh') === (tags[`${b.di}-${mi}`] === 'fresh'));
-    return !!ea && !!eb && ea.groupIndex === eb.groupIndex && (ea.gen || null) === (eb.gen || null) && sameMeals(a.day, b.day) && sameTags;
+    if (!a.planned || !b.planned || !a.doc || !b.doc) return false;
+    const ea = a.doc.groups && a.doc.groups[a.di], eb = b.doc.groups && b.doc.groups[b.di];
+    if (!ops.sameBatch(ea, eb) || (a.ws !== b.ws && !ea.run)) return false;
+    const ta = a.doc.tags || {}, tb = b.doc.tags || {};
+    const sameTags = a.day.meals.every((_, mi) => (ta[`${a.di}-${mi}`] === 'fresh') === (tb[`${b.di}-${mi}`] === 'fresh'));
+    return sameMeals(a.day, b.day) && sameTags;
   };
   rows.forEach((row) => {
-    const kind = row.isFree ? 'free' : row.planned ? 'plan' : 'empty';
+    const kind = row.planned ? 'plan' : row.isFree ? 'free' : 'empty';
     const prev = blocks[blocks.length - 1];
     const prevRow = prev && prev.rows[prev.rows.length - 1];
     const joins = prev && prev.kind === kind && (kind !== 'plan' || sameGroup(prevRow, row));

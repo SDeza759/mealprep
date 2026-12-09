@@ -28,8 +28,9 @@ function AvgLine({ label, avg, status }) {
 
 // Fuel › Plan. Under the days sits one line: the week setup (left) and the daily average (right on
 // laptops, below on phones). Then a rolling list from the selected day: days that share one plan
-// collapse into a block (meals listed once), unplanned runs and free days collapse too. Meals open
-// the meal sheet; the block menu holds the rarer actions (add, regenerate, clear a day).
+// collapse into a block (meals listed once), unplanned runs and days off collapse too. Meals open
+// the meal sheet; the block menu holds the rarer actions (add, regenerate, clear a day). `n` is the
+// stepper's number; the dates Generate really fills (whole batches) come from `rangeFor`.
 export default function PlanView({ n, onLoad }) {
   const desktop = useIsDesktop();
   const navigate = useNavigate();
@@ -41,7 +42,7 @@ export default function PlanView({ n, onLoad }) {
   const units = useUnits();
   const actionsFor = usePlanActionsFor();
   const [settings, patchSettings] = useSettings();
-  const { generateRange } = useRangeActions();
+  const { generateRange, rangeFor, restOfBatch, planBatch } = useRangeActions();
   const [savedPlans] = useSavedPlans();
   const toast = useToast();
   const [detail, setDetail] = useState(null); // { ws, di, mi, days }
@@ -62,19 +63,21 @@ export default function PlanView({ n, onLoad }) {
   const pick = (recipe) => { if (!swapTarget) return; actionsFor(swapTarget.ws).swap(swapTarget.di, swapTarget.mi, recipe, swapTarget.isAdd); setSwapTarget(null); };
 
   const today = todayIso();
-  const rows = planRows(plans, dg.excluded, date, n);
+  // The dates Generate (and Clear) act on — n days, run on to the end of the last batch.
+  const eff = rangeFor(date, n);
+  const rows = planRows(plans, dg.excluded, date, eff.n);
   const blocks = planBlocks(rows);
-  const plannedRows = rows.filter((r) => r.planned && !r.isFree);
+  const plannedRows = rows.filter((r) => r.planned);
   const summary = ops.weeklySummary(plannedRows.map((r) => r.day), [], T);
   const offDays = plannedRows.filter((r) => !ops.zoneCheck(r.day.totals, T).ok).length;
   const listEmpty = plannedRows.length === 0;
   const sel = weekdayIndex(date);
   const selFree = dg.excluded.includes(sel);
-  const selUnit = ops.unitForDay(units, sel);
+  const selRest = restOfBatch(date); // the selected day and what is left of its batch
 
-  // The dates Generate (and Clear) act on — shown as a band on the strip and the month grids.
-  const range = { from: date, to: addDaysIso(date, n - 1) };
-  const stripInfo = (iso) => { const d = dayOf(plans, iso); return { planned: !!(d && d.meals.length), free: dg.excluded.includes(weekdayIndex(iso)) }; };
+  // …shown as a band on the strip and the month grids.
+  const range = { from: date, to: eff.to };
+  const stripInfo = (iso) => { const d = dayOf(plans, iso); const planned = !!(d && d.meals.length); return { planned, free: !planned && dg.excluded.includes(weekdayIndex(iso)) }; };
   const viewSeg = (
     <Seg label="Plan view" value={view} onChange={(v) => patchSettings({ planView: v })}
       options={[{ value: 'week', label: 'Week', icon: desktop ? 'rows' : undefined }, { value: 'month', label: 'Month', icon: desktop ? 'grid' : undefined }]} />
@@ -85,33 +88,40 @@ export default function PlanView({ n, onLoad }) {
     const lead = b.first;
     const doc = lead.doc;
     const day = lead.day;
-    const unit = ops.unitForDay(units, lead.di);
-    const cook = ops.cookDayFor(unit, dg.cookDays);
+    // The batch: every day that shares this plan (a block is only its consecutive days).
+    const members = ops.batchMembers(plans.weeks, lead.ws, lead.di).map((m) => addDaysIso(m.ws, m.di));
+    const cook = ops.batchCookDay(plans.weeks, units, dg.cookDays, lead.ws, lead.di);
     const cookName = cook != null ? DAYS_NAMES[cook] : null;
     const hasBatch = !!doc && day.meals.some((_, mi) => doc.tags[`${lead.di}-${mi}`] !== 'fresh');
     const isToday = b.rows.some((r) => r.iso === today);
-    const meta = [isToday && 'Today', b.rows.length > 1 && `Same meals for ${b.rows.length} days`].filter(Boolean).join(' · ');
-    return { lead, doc, day, unit, cookName, hasBatch, isToday, meta, span: fmtDaySpan(b.first.iso, b.last.iso) };
+    // A day whose batch-mates are not next to it (Mon, Wed and Fri share) says who it shares with.
+    const apart = members.filter((iso) => !b.rows.some((r) => r.iso === iso));
+    const shares = b.rows.length > 1 ? `Same meals for ${b.rows.length} days` : apart.length ? `Same meals as ${ops.listText(apart.map(fmtDayNum))}` : null;
+    const meta = [isToday && 'Today', shares].filter(Boolean).join(' · ');
+    const oneRun = members.every((iso, i) => i === 0 || iso === addDaysIso(members[i - 1], 1));
+    const batchText = oneRun ? fmtDaySpan(members[0], members[members.length - 1]) : ops.listText(members.map(fmtDayNum));
+    return { lead, doc, day, members, batchText, cookName, hasBatch, isToday, meta, span: fmtDaySpan(b.first.iso, b.last.iso) };
   };
   // The Cook button shows where batch cooking is set up (a cook day, or days that share meals); every
   // block with batch meals can still open Cook day from its ⋯ menu.
   const openCook = (bi) => navigate(`/fuel/cook/${bi.lead.ws}/${bi.lead.di}`);
-  const cookBtn = (bi) => bi.hasBatch && bi.unit && (bi.cookName || bi.unit.days.length > 1) && (
+  const cookBtn = (bi) => bi.hasBatch && (bi.cookName || bi.members.length > 1) && (
     <button type="button" className="block-cook" onClick={() => openCook(bi)}
       title={`Cook day${bi.cookName ? ` — ${bi.cookName}` : ''}: batch-cook these meals step by step`}>
       <Icon name="pot" size={16} stroke={2} />{bi.cookName ? `Cook ${bi.cookName.slice(0, 3)}` : 'Cook day'}
     </button>
   );
   const blockMenu = (b, bi) => [
-    bi.hasBatch && bi.unit && !cookBtn(bi) && { label: 'Cook these meals step by step', icon: 'pot', onClick: () => openCook(bi) },
+    bi.hasBatch && !cookBtn(bi) && { label: 'Cook these meals step by step', icon: 'pot', onClick: () => openCook(bi) },
     bi.day.meals.length < ops.MAX_MEALS && { label: 'Add a meal', icon: 'plus', onClick: () => openSwap(bi.lead.ws, bi.lead.di, bi.day.meals.length, true) },
-    bi.unit && { label: `Regenerate ${bi.unit.days.length > 1 ? bi.unit.name : fmtDayNum(bi.lead.iso)}`, icon: 'refresh', onClick: () => actionsFor(bi.lead.ws).regenerate([bi.lead.di]) },
+    { label: `Regenerate ${bi.batchText}`, icon: 'refresh', onClick: () => actionsFor(bi.lead.ws).regenerate(bi.lead.di) },
     bi.day.proteinShake && { label: 'Remove the protein shake', icon: 'shake', onClick: () => actionsFor(bi.lead.ws).dropShake(bi.lead.di) },
     'sep',
     ...b.rows.map((r) => ({ label: `Clear ${fmtDayNum(r.iso)}`, icon: 'trash', danger: true, onClick: () => setConfirmDay({ iso: r.iso, ws: r.ws, di: r.di }) })),
   ];
-  const openMeal = (b, bi, mi) => setDetail({ ws: bi.lead.ws, di: bi.lead.di, mi, days: b.rows.map((r) => ({ di: r.di, iso: r.iso })) });
-  const fillGap = (b) => { if (generateRange(b.first.iso, b.rows.length, { keepDays: true })) toast(`Planned ${fmtDaySpan(b.first.iso, b.last.iso)}.`, { kind: 'ok' }); };
+  const openMeal = (b, bi, mi) => setDetail({ ws: bi.lead.ws, di: bi.lead.di, mi, days: b.rows.map((r) => ({ ws: r.ws, di: r.di, iso: r.iso })) });
+  // A gap takes just its own days; a day inside a batch that is already planned gets that batch's meals.
+  const fillGap = (b) => { if (generateRange(b.first.iso, b.rows.length, { keepDays: true, exact: true })) toast(`Planned ${fmtDaySpan(b.first.iso, b.last.iso)}.`, { kind: 'ok' }); };
   const gapLabel = (b) => (b.rows.length === 1 ? 'Plan this day' : `Plan these ${b.rows.length} days`);
 
   // ----- phone: one card per block -----
@@ -218,10 +228,10 @@ export default function PlanView({ n, onLoad }) {
           <>
             {savedPlans.length > 0 && onLoad && <Button size="sm" icon="download" onClick={onLoad}>Load a saved plan</Button>}
             {!selFree && <Button size="sm" icon="plus" onClick={() => openSwap(weekStartOf(date), sel, 0, true)}>Add a meal</Button>}
-            {selUnit && <Button size="sm" icon="refresh" onClick={() => actionsFor(weekStartOf(date)).regenerate([sel])}>Plan just {selUnit.days.length > 1 ? selUnit.name : 'this day'}</Button>}
+            {selRest.length > 0 && <Button size="sm" icon="refresh" onClick={() => planBatch(date)}>Plan just {selRest.length > 1 ? ops.daysText(selRest.map(weekdayIndex)) : 'this day'}</Button>}
           </>
         )}>
-        Generate fills {plural(n, 'day')} from {fmtLongDate(parseIso(date))}, built around your targets and week setup.
+        Generate fills {plural(eff.n, 'day')} from {fmtLongDate(parseIso(date))}{eff.extra > 0 && eff.tail ? ` (${eff.extra} extra to keep ${eff.tail.name} together)` : ''}, built around your targets and week setup.
         <span className="empty-targets">
           <MacroLine m={{ calories: T.calories, carbs: T.carbGrams, protein: T.proteinGrams, fat: T.fatGrams }} />
           {/* the % split, in the same carbs / protein / fat order as the grams beside it */}
@@ -248,7 +258,7 @@ export default function PlanView({ n, onLoad }) {
   const sheets = (
     <>
       {detail && (
-        <MealDetailSheet mode="plan" planDoc={docFor(detail.ws)} di={detail.di} mi={detail.mi} days={detail.days}
+        <MealDetailSheet mode="plan" planDoc={docFor(detail.ws)} di={detail.di} mi={detail.mi} days={detail.days} docFor={docFor} actionsFor={actionsFor}
           onClose={() => setDetail(null)} actions={actionsFor(detail.ws)} onSwap={(di, mi) => openSwap(detail.ws, di, mi, false)} />
       )}
       {swapTarget && <SwapSheet target={swapTarget} onClose={() => setSwapTarget(null)} onPick={pick} />}
@@ -262,7 +272,7 @@ export default function PlanView({ n, onLoad }) {
   if (view === 'month') {
     const monthDays = monthCells(month.y, month.m)
       .filter((d) => d.getMonth() === month.m)
-      .map((d) => { const iso = isoDate(d); return dg.excluded.includes(weekdayIndex(iso)) ? null : dayOf(plans, iso); })
+      .map((d) => dayOf(plans, isoDate(d)))
       .filter((d) => d && d.meals.length > 0);
     const ms = ops.weeklySummary(monthDays, [], T);
     if (desktop) {
@@ -291,7 +301,7 @@ export default function PlanView({ n, onLoad }) {
   // ----- week view -----
   return (
     <>
-      <DayStrip date={date} onSelect={setDate} info={stripInfo} right={viewSeg} rangeDays={n} />
+      <DayStrip date={date} onSelect={setDate} info={stripInfo} right={viewSeg} rangeDays={eff.n} />
       {planBar}
       {listEmpty ? emptyState : desktop ? <div className="ptable">{blocks.map(deskRow)}</div> : <div className="blocks">{blocks.map(phoneBlock)}</div>}
       {sheets}

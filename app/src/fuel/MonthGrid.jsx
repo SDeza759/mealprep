@@ -33,7 +33,7 @@ export function MonthCells({ y, m, date, onSelect, onOpenWeek, plans, log, exclu
     const planned = !!(day && day.meals && day.meals.length);
     const e = planned ? eatenOn(log, iso, day) : null;
     return {
-      iso, out: d.getMonth() !== m, isFree: excluded.includes(di), planned,
+      iso, out: d.getMonth() !== m, isFree: excluded.includes(di) && !planned, planned,
       names: planned ? day.meals.map((meal) => meal.name) : [],
       kcal: planned ? day.totals.calories : 0,
       warn: planned && !ops.zoneCheck(day.totals, T).ok,

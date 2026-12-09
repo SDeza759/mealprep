@@ -7,6 +7,7 @@ import * as ops from '../core/planOps.js';
 import { todayIso, addDaysIso, weekStartOf, weekdayIndex } from './dates.js';
 import { slotEntry, toggleEntry } from './log.js';
 import { landing, applySaved } from './saved.js';
+import { wholeRange, windowDates, batchDates, planJobs, regenJob, applyJobs } from './batches.js';
 
 export { isoDate, mondayOf, todayIndex } from './dates.js';
 
@@ -83,73 +84,102 @@ export function emptyWeek(weekStart, T, extra = {}) {
   return { days: Array(7).fill(null), groups: {}, eaten: {}, servings: {}, tags: {}, createdAt: new Date().toISOString(), weekStart, targets: T, ...extra };
 }
 
-// Actions on one week's plan. Every edit goes through planOps, then setWeek.
-// Plan actions for any week: `actionsFor(weekStart)` returns the same set usePlanActions() does,
-// bound to that week — the desktop list spans week documents, so each row binds its own.
+// Actions on the plan, bound to one week document: `actionsFor(weekStart)`. Every edit goes
+// through planOps, then one write. The list spans week documents, so each block binds its own —
+// and an edit to a batch that runs over the weekend reaches its days in the next document too.
 export function usePlanActionsFor() {
   const [, setPlans] = usePlansDoc();
   const T = useTargets();
   const [dg] = useDayGroups();
+  const units = useUnits();
   const overrides = useOverrides();
   const toast = useToast();
 
   return useCallback((weekStart) => {
-    const setWeek = (next) => setPlans((prev) => {
+    // `fn(weeks)` edits a shallow copy of the week documents (replace a week, never mutate one);
+    // returning false leaves the plan untouched.
+    const edit = (fn) => setPlans((prev) => {
       const weeks = { ...((prev && prev.weeks) || {}) };
+      return fn(weeks) === false ? prev : { ...prev, weeks };
+    });
+    const setWeek = (next) => edit((weeks) => {
       const cur = weeks[weekStart] || null;
       const val = typeof next === 'function' ? next(cur) : next;
-      if (val === cur) return prev;
+      if (val === cur) return false;
       if (val == null) delete weeks[weekStart]; else weeks[weekStart] = val;
-      return { ...prev, weeks };
+      return true;
+    });
+    // The batch's days in OTHER week documents (worked out before an edit changes the meals).
+    const elsewhere = (weeks, di) => ops.batchMembers(weeks, weekStart, di).filter((m) => m.ws !== weekStart);
+    // Give them the day the edit produced. `shifted` = meal indexes moved, so marks keyed by them go.
+    const mirror = (weeks, others, day, shifted = false) => others.forEach((m) => {
+      const w = weeks[m.ws];
+      const days = w.days.slice();
+      days[m.di] = ops.cloneDayTo(day, m.di);
+      weeks[m.ws] = shifted
+        ? { ...w, days, eaten: ops.dropDayKeys(w.eaten, [m.di]), servings: ops.dropDayKeys(w.servings, [m.di]), tags: ops.dropDayKeys(w.tags, [m.di]) }
+        : { ...w, days };
     });
     const warnZone = (zone, context) => {
       if (zone.ok) return;
       toast(`${context} the day is off target — ${ops.zoneText(zone)}. Try another swap or regenerate it.`, { kind: 'warn' });
     };
 
-    const regenerate = (selection) => {
+    // New meals for the batch this day belongs to — the days that share its plan, no others.
+    const regenerate = (di) => {
       if (!T.pctValid) { toast('Your macro split must add up to 100% — fix it in Settings › Targets.', { kind: 'warn' }); return; }
-      setWeek((prev) => {
-        const base = prev || emptyWeek(weekStart, T);
-        const r = ops.regenerateDays({ days: base.days, planGroups: base.groups, selection, T, overrides, groups: dg.groups, excluded: dg.excluded, mealCounts: dg.mealCounts, gen: Date.now() });
-        if (!r) return prev;
-        return { ...base, days: r.days, groups: r.groups, eaten: ops.dropDayKeys(base.eaten, r.regenSet), servings: ops.dropDayKeys(base.servings, r.regenSet), tags: ops.dropDayKeys(base.tags, r.regenSet) };
+      edit((weeks) => {
+        const job = regenJob(weeks, units, weekStart, di);
+        const r = applyJobs(weeks, [job], { T, overrides, mealCounts: dg.mealCounts, emptyWeek, gen: Date.now() });
+        if (!r.isos.length) return false;
+        Object.keys(r.weeks).forEach((ws) => { weeks[ws] = r.weeks[ws]; });
+        return true;
       });
     };
 
     const swap = (di, mi, recipe, isAdd = false) => {
       let zone = null;
-      setWeek((prev) => {
-        const base = prev || emptyWeek(weekStart, T);
+      edit((weeks) => {
+        const base = weeks[weekStart] || emptyWeek(weekStart, T);
+        const others = elsewhere(weeks, di);
         const r = ops.swapMeal({ days: base.days, planGroups: base.groups, di, mi, recipe, T, overrides, isAdd });
         zone = r.zone;
-        return { ...base, days: r.days };
+        weeks[weekStart] = { ...base, days: r.days };
+        mirror(weeks, others, r.days[di]);
       });
       if (zone) warnZone(zone, isAdd ? 'After adding a meal' : 'After the swap');
     };
 
     const remove = (di, mi) => {
       let result = null;
-      setWeek((prev) => {
-        if (!prev) return prev;
+      edit((weeks) => {
+        const prev = weeks[weekStart];
+        if (!prev) return false;
+        const others = elsewhere(weeks, di);
         const r = ops.removeMeal({ days: prev.days, planGroups: prev.groups, di, mi, T, overrides });
-        if (!r) return prev;
+        if (!r) return false;
         result = r;
-        return { ...prev, days: r.days, eaten: ops.dropDayKeys(prev.eaten, r.members), servings: ops.dropDayKeys(prev.servings, r.members), tags: ops.dropDayKeys(prev.tags, r.members) };
+        weeks[weekStart] = { ...prev, days: r.days, eaten: ops.dropDayKeys(prev.eaten, r.members), servings: ops.dropDayKeys(prev.servings, r.members), tags: ops.dropDayKeys(prev.tags, r.members) };
+        mirror(weeks, others, r.days[di], true);
+        return true;
       });
       if (result && !result.isEmpty) warnZone(result.zone, 'After removing a meal');
     };
 
     const dropShake = (di) => {
       let result = null;
-      setWeek((prev) => {
-        if (!prev) return prev;
+      edit((weeks) => {
+        const prev = weeks[weekStart];
+        if (!prev) return false;
+        const others = elsewhere(weeks, di);
         const r = ops.removeShake({ days: prev.days, planGroups: prev.groups, di, T, overrides });
-        if (!r) return prev;
+        if (!r) return false;
         result = r;
         const eaten = { ...prev.eaten };
         r.members.forEach((d) => { delete eaten[`${d}-${r.shakeSlot}`]; });
-        return { ...prev, days: r.days, eaten };
+        weeks[weekStart] = { ...prev, days: r.days, eaten };
+        mirror(weeks, others, r.days[di]);
+        return true;
       });
       if (result && !result.zone.ok) toast(`Shake removed. The day is now off target — ${ops.zoneText(result.zone)}. Regenerating brings the shake back.`, { kind: 'warn' });
     };
@@ -163,7 +193,7 @@ export function usePlanActionsFor() {
       setDoc('log', toggleEntry(getDoc('log', DEFAULT_LOG), addDaysIso(weekStart, di), e.key, e.snap));
     };
 
-    // Servings are per day only (not group-aware): they scale the grocery list, nothing else.
+    // Servings are per day only (not batch-wide): they scale the grocery list, nothing else.
     const setServing = (di, mi, val) => {
       setWeek((prev) => {
         if (!prev) return prev;
@@ -175,21 +205,27 @@ export function usePlanActionsFor() {
       });
     };
 
-    // Batch / fresh tag. Default is batch; 'fresh' meals are cooked on the day and stay out of Cook Day.
+    // Batch / fresh tag, for every day of the batch. Default is batch; 'fresh' meals are cooked on
+    // the day and stay out of Cook Day.
     const toggleTag = (di, mi) => {
-      setWeek((prev) => {
-        if (!prev) return prev;
-        const members = ops.planGroupMembers(prev.days, prev.groups, di);
-        const key = `${di}-${mi}`;
-        const nextVal = prev.tags[key] === 'fresh' ? 'batch' : 'fresh';
-        const tags = { ...prev.tags };
-        members.forEach((d) => { const k = `${d}-${mi}`; if (nextVal === 'batch') delete tags[k]; else tags[k] = 'fresh'; });
-        return { ...prev, tags };
+      edit((weeks) => {
+        const prev = weeks[weekStart];
+        if (!prev) return false;
+        const toFresh = prev.tags[`${di}-${mi}`] !== 'fresh';
+        const byWs = {};
+        ops.batchMembers(weeks, weekStart, di).forEach((m) => { (byWs[m.ws] = byWs[m.ws] || []).push(m.di); });
+        Object.keys(byWs).forEach((ws) => {
+          const w = weeks[ws];
+          const tags = { ...(w.tags || {}) };
+          byWs[ws].forEach((d) => { const k = `${d}-${mi}`; if (toFresh) tags[k] = 'fresh'; else delete tags[k]; });
+          weeks[ws] = { ...w, tags };
+        });
+        return true;
       });
     };
 
     // Clear one day (travel, a skipped day): its meals, marks, servings and tags go; the rest of its
-    // group keeps the shared plan. Generate or "Just this day" can plan it again.
+    // batch keeps the shared plan. Planning the day again puts it back in that batch.
     const clearDay = (di) => {
       setWeek((prev) => {
         if (!prev || !prev.days[di]) return prev;
@@ -202,7 +238,7 @@ export function usePlanActionsFor() {
     };
 
     return { regenerate, swap, remove, dropShake, toggleEaten, setServing, toggleTag, clearDay };
-  }, [setPlans, T, dg, overrides, toast]);
+  }, [setPlans, T, dg, units, overrides, toast]);
 }
 
 export function usePlanActions(weekStart) {
@@ -210,15 +246,15 @@ export function usePlanActions(weekStart) {
   return useMemo(() => actionsFor(weekStart), [actionsFor, weekStart]);
 }
 
-// Generate: a rolling window of n days from any date, mapped onto the week documents it
-// touches. Groups are weekday patterns, so a Thu–Sat group inside the window is still planned as
-// one shared plan; a group only partly inside plans just its in-window days. Recipes used earlier
-// in the same window seed later weeks so nothing repeats across the Sunday/Monday boundary.
+// Generate: a rolling window from any date, mapped onto the week documents it touches — in whole
+// batches (fuel/batches.js). `rangeFor(from, n)` is the real window: n days, run on to the end of
+// the last batch they cut into; the band, the Generate button, Clear and the grocery list all use it.
 export function useRangeActions() {
   const [plans, setPlans] = usePlansDoc();
   const [settings, patchSettings] = useSettings();
   const T = useTargets();
   const [dg] = useDayGroups();
+  const units = useUnits();
   const overrides = useOverrides();
   const toast = useToast();
 
@@ -232,41 +268,55 @@ export function useRangeActions() {
     return out;
   };
 
-  const plannedCount = useCallback((fromIso, n) => {
-    let count = 0;
-    for (let i = 0; i < n; i++) {
-      const iso = addDaysIso(fromIso, i);
-      const wd = weekdayIndex(iso);
-      if (dg.excluded.includes(wd)) continue;
-      const w = plans.weeks && plans.weeks[weekStartOf(iso)];
-      const d = w && w.days[wd];
-      if (d && d.meals.length) count++;
-    }
-    return count;
-  }, [plans, dg]);
+  const rangeFor = useCallback((fromIso, n) => wholeRange(units, fromIso, n), [units]);
 
-  const generateRange = useCallback((fromIso, n, { keepDays = false } = {}) => {
-    if (!T.pctValid) { toast('Your macro split must add up to 100% — fix it in Settings › Targets.', { kind: 'warn' }); return false; }
-    const gen = Date.now();
-    const seedNames = {};
-    let any = false;
-    const groupsByWeek = byWeek(fromIso, n);
+  // What Generate would do from a date: { range, replaced (planned days that get new meals),
+  // kept (days it leaves alone — their batch started earlier and is already planned) }.
+  const generatePreview = useCallback((fromIso, n) => {
+    const range = wholeRange(units, fromIso, n);
+    const { jobs, kept, replaced } = planJobs(plans.weeks, units, windowDates(fromIso, range.n));
+    return { range, replaced, kept, any: jobs.length > 0 };
+  }, [plans, units]);
+
+  // Fill a list of dates. → the dates filled ([] when there was nothing to do).
+  const fillDates = useCallback((dates) => {
+    let filled = [];
     setPlans((prev) => {
-      const weeks = { ...((prev && prev.weeks) || {}) };
-      Object.keys(groupsByWeek).sort().forEach((ws) => {
-        const cur = weeks[ws] || emptyWeek(ws, T);
-        const r = ops.regenerateDays({ days: cur.days, planGroups: cur.groups || {}, selection: groupsByWeek[ws], T, overrides, groups: dg.groups, excluded: dg.excluded, mealCounts: dg.mealCounts, expand: false, seedNames, gen });
-        if (!r) return;
-        any = true;
-        r.names.forEach((nm) => { seedNames[nm] = true; });
-        weeks[ws] = { ...cur, days: r.days, groups: r.groups, eaten: ops.dropDayKeys(cur.eaten, r.regenSet), servings: ops.dropDayKeys(cur.servings, r.regenSet), tags: ops.dropDayKeys(cur.tags, r.regenSet) };
-      });
-      return { ...prev, weeks };
+      const { jobs } = planJobs(prev && prev.weeks, units, dates);
+      if (!jobs.length) return prev;
+      const r = applyJobs(prev && prev.weeks, jobs, { T, overrides, mealCounts: dg.mealCounts, emptyWeek, gen: Date.now() });
+      filled = r.isos;
+      return r.isos.length ? { ...prev, weeks: r.weeks } : prev;
     });
-    if (!any) { toast('Every day in that range is a day off — nothing to plan.', { kind: 'warn' }); return false; }
+    return filled;
+  }, [T, dg, units, overrides, setPlans]);
+
+  // Generate from a date. `exact` fills just those n days (a gap in the list) instead of running on
+  // to whole batches; `keepDays` leaves the stepper alone. → false, or the range that was planned.
+  const generateRange = useCallback((fromIso, n, { keepDays = false, exact = false } = {}) => {
+    if (!T.pctValid) { toast('Your macro split must add up to 100% — fix it in Settings › Targets.', { kind: 'warn' }); return false; }
+    const range = exact ? { from: fromIso, to: addDaysIso(fromIso, n - 1), n, extra: 0, tail: null } : wholeRange(units, fromIso, n);
+    const dates = windowDates(fromIso, range.n);
+    const { kept } = planJobs(plans.weeks, units, dates);
+    const filled = fillDates(dates);
+    if (!filled.length) {
+      if (kept.length) toast(`${kept.length === 1 ? 'That day already shares its meals' : 'Those days already share their meals'} with the days before. For new meals, use Regenerate in the ⋯ menu.`, { kind: 'warn' });
+      else toast(`${range.n === 1 ? 'That day is' : 'Every day in that range is'} a day off — nothing to plan.`, { kind: 'warn' });
+      return false;
+    }
     if (!keepDays && n !== settings.planDays) patchSettings({ planDays: n });
-    return true;
-  }, [T, dg, overrides, setPlans, settings.planDays, patchSettings, toast]);
+    return range;
+  }, [T, units, plans, fillDates, settings.planDays, patchSettings, toast]);
+
+  // The rest of one batch, from a date on ("Plan just Tue–Wed").
+  const restOfBatch = useCallback((iso) => {
+    const unit = ops.unitForDay(units, weekdayIndex(iso));
+    return unit ? batchDates(unit, iso).filter((d) => d >= iso) : [];
+  }, [units]);
+  const planBatch = useCallback((iso) => {
+    if (!T.pctValid) { toast('Your macro split must add up to 100% — fix it in Settings › Targets.', { kind: 'warn' }); return []; }
+    return fillDates(restOfBatch(iso));
+  }, [T, toast, fillDates, restOfBatch]);
 
   // Where a saved plan would land from a date (free days skipped), and how many of those days
   // already hold meals.
@@ -283,7 +333,7 @@ export function useRangeActions() {
     return res;
   }, [T, dg, overrides, setPlans]);
 
-  // Days in the window that hold meals — free weekdays included, since an older plan can sit on one.
+  // Days in the window that hold meals — days off included, since an older plan can sit on one.
   const filledCount = useCallback((fromIso, n) => {
     let count = 0;
     for (let i = 0; i < n; i++) {
@@ -316,7 +366,8 @@ export function useRangeActions() {
     });
   }, [setPlans]);
 
-  return useMemo(() => ({ generateRange, plannedCount, filledCount, clearRange, savedLanding, loadSaved }), [generateRange, plannedCount, filledCount, clearRange, savedLanding, loadSaved]);
+  return useMemo(() => ({ rangeFor, generatePreview, generateRange, restOfBatch, planBatch, filledCount, clearRange, savedLanding, loadSaved }),
+    [rangeFor, generatePreview, generateRange, restOfBatch, planBatch, filledCount, clearRange, savedLanding, loadSaved]);
 }
 
 export { todayIso };

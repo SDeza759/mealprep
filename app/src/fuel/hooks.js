@@ -200,9 +200,7 @@ export function usePlanActionsFor() {
       });
     };
 
-    const clearWeek = () => setWeek(null);
-
-    return { regenerate, swap, remove, dropShake, toggleEaten, setServing, toggleTag, clearDay, clearWeek };
+    return { regenerate, swap, remove, dropShake, toggleEaten, setServing, toggleTag, clearDay };
   }, [setPlans, T, dg, overrides, toast]);
 }
 
@@ -328,7 +326,40 @@ export function useRangeActions() {
     return false;
   }, [plans, dg]);
 
-  return useMemo(() => ({ generateRange, copyPattern, plannedCount, canCopy }), [generateRange, copyPattern, plannedCount, canCopy]);
+  // Days in the window that hold meals — free weekdays included, since an older plan can sit on one.
+  const filledCount = useCallback((fromIso, n) => {
+    let count = 0;
+    for (let i = 0; i < n; i++) {
+      const iso = addDaysIso(fromIso, i);
+      const w = plans.weeks && plans.weeks[weekStartOf(iso)];
+      const d = w && w.days[weekdayIndex(iso)];
+      if (d && d.meals.length) count++;
+    }
+    return count;
+  }, [plans]);
+
+  // Clear the same window Generate fills: every day in it loses its meals, portions and fresh tags
+  // (like clearing each day by hand). A week left with no meals at all is dropped.
+  const clearRange = useCallback((fromIso, n) => {
+    const byWs = byWeek(fromIso, n);
+    setPlans((prev) => {
+      const weeks = { ...((prev && prev.weeks) || {}) };
+      Object.keys(byWs).forEach((ws) => {
+        const cur = weeks[ws];
+        if (!cur) return;
+        const gone = byWs[ws].filter((di) => cur.days[di]);
+        if (!gone.length) return;
+        const days = cur.days.slice();
+        const groups = { ...(cur.groups || {}) };
+        gone.forEach((di) => { days[di] = null; delete groups[di]; });
+        if (days.every((d) => !d)) { delete weeks[ws]; return; }
+        weeks[ws] = { ...cur, days, groups, eaten: ops.dropDayKeys(cur.eaten, gone), servings: ops.dropDayKeys(cur.servings, gone), tags: ops.dropDayKeys(cur.tags, gone) };
+      });
+      return { ...prev, weeks };
+    });
+  }, [setPlans]);
+
+  return useMemo(() => ({ generateRange, copyPattern, plannedCount, canCopy, filledCount, clearRange }), [generateRange, copyPattern, plannedCount, canCopy, filledCount, clearRange]);
 }
 
 export { todayIso };

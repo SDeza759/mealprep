@@ -6,10 +6,10 @@ import GroceryView from '../fuel/GroceryView.jsx';
 import RecipesView from '../fuel/RecipesView.jsx';
 import HistoryView from '../fuel/LogView.jsx';
 import SavedPlans from '../fuel/SavedPlans.jsx';
-import { useSettings, useRangeActions, usePlanActions, useWeekPlan } from '../fuel/hooks.js';
+import { useSettings, useRangeActions } from '../fuel/hooks.js';
 import { useSelectedDate } from '../fuel/selection.js';
-import { parseIso, weekStartOf, addDaysIso } from '../fuel/dates.js';
-import { fmtRange, fmtDayDate, plural } from '../fuel/common.js';
+import { weekStartOf } from '../fuel/dates.js';
+import { fmtRange, plural } from '../fuel/common.js';
 
 const VIEWS = [
   { value: 'plan', label: 'Plan', path: '/fuel', end: true },
@@ -24,7 +24,7 @@ export default function Fuel() {
   const desktop = useIsDesktop();
   const [date, setDate] = useSelectedDate();
   const [settings, patchSettings] = useSettings();
-  const { generateRange, plannedCount, copyPattern, canCopy } = useRangeActions();
+  const { generateRange, plannedCount, copyPattern, canCopy, filledCount, clearRange } = useRangeActions();
   const toast = useToast();
   const [confirm, setConfirm] = useState(null); // { from, planned }
   const [savedOpen, setSavedOpen] = useState(false);
@@ -33,9 +33,8 @@ export default function Fuel() {
   const current = VIEWS.some((v) => v.value === view) ? view : 'plan';
   const n = settings.planDays || 7;
   const weekStart = weekStartOf(date);
-  const [week] = useWeekPlan(weekStart);
-  const weekActions = usePlanActions(weekStart);
-  const weekName = `${fmtDayDate(parseIso(weekStart))} – ${fmtDayDate(parseIso(addDaysIso(weekStart, 6)))}`;
+  // Generate, Repeat and Clear all act on the same dates: n days from the selected day.
+  const range = fmtRange(date, n);
 
   // Generate n days from the selected day. Days that already hold meals are replaced only after
   // a confirmation.
@@ -59,7 +58,7 @@ export default function Fuel() {
         { label: 'Repeat last plan', icon: 'repeat', disabled: !canCopy(date, n), onClick: startRepeat },
         { label: 'Saved plans', icon: 'bookmark', onClick: () => setSavedOpen(true) },
         'sep',
-        { label: `Clear the week of ${weekName}`, icon: 'trash', danger: true, disabled: !week, onClick: () => setConfirmClear(true) },
+        { label: `Clear ${range}`, icon: 'trash', danger: true, disabled: !filledCount(date, n), onClick: () => setConfirmClear(true) },
       ]} />
     </>
   );
@@ -81,8 +80,8 @@ export default function Fuel() {
       <Confirm open={!!confirmRepeat} onClose={() => setConfirmRepeat(null)} title={confirmRepeat ? `Replace ${plural(confirmRepeat, 'planned day')}?` : ''} confirmLabel="Repeat last plan"
         onConfirm={() => copyPattern(date, n)}
         body={`Each day in ${fmtRange(date, n)} copies the most recent earlier day with the same weekday. Anything already checked off stays in History.`} />
-      <Confirm open={confirmClear} onClose={() => setConfirmClear(false)} title={`Clear the week of ${weekName}?`} confirmLabel="Clear week" danger
-        onConfirm={() => weekActions.clearWeek()} body="Every meal and portion in that week comes off the plan. Anything already checked off stays in History, and Generate can fill the week again." />
+      <Confirm open={confirmClear} onClose={() => setConfirmClear(false)} title={`Clear ${range}?`} confirmLabel={n === 1 ? 'Clear day' : 'Clear days'} danger
+        onConfirm={() => clearRange(date, n)} body={`Every meal and portion on ${n === 1 ? 'that day' : 'those days'} comes off the plan. Anything already checked off stays in History, and Generate can fill ${n === 1 ? 'it' : 'them'} again.`} />
     </div>
   );
 }

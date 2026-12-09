@@ -135,8 +135,7 @@ export function groupSnapshot(groups) {
 // snapshot so an edit propagates to exactly the days the user sees grouped. Days generated in
 // different batches (`gen`) are never members of each other, even with the same group index: a
 // window that starts on Tuesday plans Tue–Wed together and leaves Monday's older plan alone.
-// Members must also hold the same meals as di: days copied by "Repeat last plan" from different
-// earlier plans are never edited as one.
+// Members must also hold the same meals as di, so days that drifted apart are never edited as one.
 function sameMealNames(a, b) {
   if (!a || !b) return false;
   const am = a.meals || [], bm = b.meals || [];
@@ -288,6 +287,9 @@ export function removeShake({ days, planGroups, di, T, overrides }) {
   const day = computeDay(srcDay, srcDay.meals, T, overrides, { shakeless: true });
   return { days: writeMembers(days, members, day), members, zone: zoneCheck(day.totals, T), shakeSlot: srcDay.meals.length };
 }
+
+// Re-solve a day's own meals against the targets (a saved plan loaded under different targets).
+export function resolveDay(day, T, overrides) { return computeDay(day, day.meals.map(cloneMeal), T, overrides); }
 
 export function densify(p) { return Array.from({ length: 7 }, (_, i) => p[i] || null); }
 

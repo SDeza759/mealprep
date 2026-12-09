@@ -44,8 +44,7 @@ export function planRows(plans, excluded, fromIso, n) {
 // do runs of free days. kind: 'plan' | 'empty' | 'free'.
 export function planBlocks(rows) {
   const blocks = [];
-  // Same plan group AND the same meals: a day copied by "Repeat last plan" can carry the group tag
-  // with different meals, and a block must never show one day's meals for another.
+  // Same plan group AND the same meals: a block must never show one day's meals for another.
   const sameMeals = (x, y) => x.meals.length === y.meals.length && x.meals.every((m, i) => m.name === y.meals[i].name)
     && Math.round(x.totals.calories) === Math.round(y.totals.calories) && !!x.proteinShake === !!y.proteinShake;
   const sameGroup = (a, b) => {

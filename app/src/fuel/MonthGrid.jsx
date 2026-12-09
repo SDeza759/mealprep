@@ -17,8 +17,10 @@ export function monthCells(y, m) {
 
 // The grid: weekday header plus 42 cells. Read-only on purpose — a click selects the day (the strip,
 // Generate and the list follow) and a double-click opens its week. `compact` is the phone form:
-// the date plus a dot for planned days, like the iPhone Calendar month.
-export function MonthCells({ y, m, date, onSelect, onOpenWeek, plans, log, excluded, T, compact = false }) {
+// the date plus a dot for planned days, like the iPhone Calendar month. `range` { from, to } tints
+// those dates (the days Generate will fill, or the days being saved); `ends` fills the last day's
+// circle too, for a range the user picks end to end.
+export function MonthCells({ y, m, date, onSelect, onOpenWeek, plans, log, excluded, T, compact = false, range = null, ends = false }) {
   const today = todayIso();
   const cells = useMemo(() => monthCells(y, m), [y, m]);
   const weeks = (plans && plans.weeks) || {};
@@ -46,7 +48,9 @@ export function MonthCells({ y, m, date, onSelect, onOpenWeek, plans, log, exclu
         const c = info(d);
         return (
           <button key={c.iso} type="button" aria-pressed={c.iso === date} aria-label={`${c.iso}${c.iso === today ? ', today' : ''}${c.isFree ? ', free day' : c.planned ? ', planned' : ''}`}
-            className={cx('mcell', compact && 'compact', c.out && 'out', c.iso === date && 'on', c.iso === today && 'today', c.isFree && 'free')}
+            className={cx('mcell', compact && 'compact', c.out && 'out', c.iso === date && 'on', c.iso === today && 'today', c.isFree && 'free',
+              range && c.iso >= range.from && c.iso <= range.to && 'in', range && c.iso === range.from && 'in-a', range && c.iso === range.to && 'in-z',
+              ends && range && c.iso === range.to && 'end')}
             onClick={() => onSelect(c.iso)} onDoubleClick={onOpenWeek ? () => onOpenWeek(c.iso) : undefined}>
             {compact ? (
               <>
@@ -82,7 +86,7 @@ export function MonthCells({ y, m, date, onSelect, onOpenWeek, plans, log, exclu
 }
 
 // Laptop month view: arrows and the month name on the left, Today and the Week | Month toggle right.
-export default function MonthGrid({ date, onSelect, onOpenWeek, month, onMonth, plans, log, excluded, T, head }) {
+export default function MonthGrid({ date, onSelect, onOpenWeek, month, onMonth, plans, log, excluded, T, head, range }) {
   const today = todayIso();
   const shift = (k) => { const d = new Date(month.y, month.m + k, 1); onMonth({ y: d.getFullYear(), m: d.getMonth() }); };
   return (
@@ -98,7 +102,7 @@ export default function MonthGrid({ date, onSelect, onOpenWeek, month, onMonth, 
           {head}
         </div>
       </div>
-      <MonthCells y={month.y} m={month.m} date={date} onSelect={onSelect} onOpenWeek={onOpenWeek} plans={plans} log={log} excluded={excluded} T={T} />
+      <MonthCells y={month.y} m={month.m} date={date} onSelect={onSelect} onOpenWeek={onOpenWeek} plans={plans} log={log} excluded={excluded} T={T} range={range} />
       <div className="tiny muted" style={{ padding: '0 2px' }}>Click a day to plan from it · double-click to see its week</div>
     </div>
   );
@@ -107,7 +111,7 @@ export default function MonthGrid({ date, onSelect, onOpenWeek, month, onMonth, 
 // Phone month view: compact grids a year either side of this month, swiped page by page like the
 // day strip. Swiping changes the visible month only; the selection stays where it was.
 const SPAN = 13;
-export function MonthPager({ date, onSelect, month, onMonth, plans, log, excluded, T, head }) {
+export function MonthPager({ date, onSelect, month, onMonth, plans, log, excluded, T, head, range }) {
   const today = todayIso();
   const ref = useRef(null);
   const months = useMemo(() => {
@@ -153,7 +157,7 @@ export function MonthPager({ date, onSelect, month, onMonth, plans, log, exclude
       <div className="pager" ref={ref}>
         {months.map((mo) => (
           <div key={`${mo.y}-${mo.m}`} className="pager-page">
-            <MonthCells y={mo.y} m={mo.m} date={date} onSelect={onSelect} plans={plans} log={log} excluded={excluded} T={T} compact />
+            <MonthCells y={mo.y} m={mo.m} date={date} onSelect={onSelect} plans={plans} log={log} excluded={excluded} T={T} compact range={range} />
           </div>
         ))}
       </div>

@@ -4,9 +4,9 @@ import { DAYS_NAMES } from '../core/index.js';
 import { fmtInt } from '../core/display.js';
 import * as ops from '../core/planOps.js';
 import { Button, Row, Tag, Icon, Seg, Confirm, MenuButton, Group, Empty, cx, useIsDesktop, useToast } from '../ui/index.jsx';
-import { usePlansDoc, useTargets, useDayGroups, useUnits, usePlanActionsFor, useRangeActions, useSettings, useLog, emptyWeek } from './hooks.js';
+import { usePlansDoc, useTargets, useDayGroups, useUnits, usePlanActionsFor, useRangeActions, useSettings, useLog, useSavedPlans, emptyWeek } from './hooks.js';
 import { useSelectedDate } from './selection.js';
-import { weekStartOf, weekdayIndex, todayIso, isoDate, parseIso } from './dates.js';
+import { weekStartOf, weekdayIndex, todayIso, isoDate, parseIso, addDaysIso } from './dates.js';
 import { MONTH_LONG, fmtDaySpan, fmtDayNum, fmtLongDate, plural } from './common.js';
 import { planRows, planBlocks, dayOf } from './derive.js';
 import { Kcal, MacroLine, ZoneStatus } from './bits.jsx';
@@ -30,7 +30,7 @@ function AvgLine({ label, avg, status }) {
 // laptops, below on phones). Then a rolling list from the selected day: days that share one plan
 // collapse into a block (meals listed once), unplanned runs and free days collapse too. Meals open
 // the meal sheet; the block menu holds the rarer actions (add, regenerate, clear a day).
-export default function PlanView({ n }) {
+export default function PlanView({ n, onLoad }) {
   const desktop = useIsDesktop();
   const navigate = useNavigate();
   const [date, setDate] = useSelectedDate();
@@ -41,7 +41,8 @@ export default function PlanView({ n }) {
   const units = useUnits();
   const actionsFor = usePlanActionsFor();
   const [settings, patchSettings] = useSettings();
-  const { generateRange, copyPattern, canCopy } = useRangeActions();
+  const { generateRange } = useRangeActions();
+  const [savedPlans] = useSavedPlans();
   const toast = useToast();
   const [detail, setDetail] = useState(null); // { ws, di, mi, days }
   const [swapTarget, setSwapTarget] = useState(null); // { ws, di, mi, isAdd }
@@ -71,6 +72,8 @@ export default function PlanView({ n }) {
   const selFree = dg.excluded.includes(sel);
   const selUnit = ops.unitForDay(units, sel);
 
+  // The dates Generate (and Clear) act on — shown as a band on the strip and the month grids.
+  const range = { from: date, to: addDaysIso(date, n - 1) };
   const stripInfo = (iso) => { const d = dayOf(plans, iso); return { planned: !!(d && d.meals.length), free: dg.excluded.includes(weekdayIndex(iso)) }; };
   const viewSeg = (
     <Seg label="Plan view" value={view} onChange={(v) => patchSettings({ planView: v })}
@@ -213,7 +216,7 @@ export default function PlanView({ n }) {
       <Empty icon="calendar" title="Nothing planned yet"
         actions={(
           <>
-            {canCopy(date, n) && <Button size="sm" icon="repeat" onClick={() => copyPattern(date, n)}>Repeat last plan</Button>}
+            {savedPlans.length > 0 && onLoad && <Button size="sm" icon="download" onClick={onLoad}>Load a saved plan</Button>}
             {!selFree && <Button size="sm" icon="plus" onClick={() => openSwap(weekStartOf(date), sel, 0, true)}>Add a meal</Button>}
             {selUnit && <Button size="sm" icon="refresh" onClick={() => actionsFor(weekStartOf(date)).regenerate([sel])}>Plan just {selUnit.days.length > 1 ? selUnit.name : 'this day'}</Button>}
           </>
@@ -262,7 +265,7 @@ export default function PlanView({ n }) {
       return (
         <>
           <MonthGrid date={date} onSelect={setDate} onOpenWeek={(iso) => { setDate(iso); patchSettings({ planView: 'week' }); }}
-            month={month} onMonth={setMonth} plans={plans} log={log} excluded={dg.excluded} T={T} head={viewSeg} />
+            month={month} onMonth={setMonth} plans={plans} log={log} excluded={dg.excluded} T={T} head={viewSeg} range={range} />
           <div className="planbar">
             <DaysPanel />
             {ms.n > 0 && <AvgLine label={`${MONTH_LONG[month.m]} daily average · ${plural(ms.n, 'day')}`} avg={ms.avg} />}
@@ -273,7 +276,7 @@ export default function PlanView({ n }) {
     }
     return (
       <>
-        <MonthPager date={date} onSelect={setDate} month={month} onMonth={setMonth} plans={plans} log={log} excluded={dg.excluded} T={T} head={viewSeg} />
+        <MonthPager date={date} onSelect={setDate} month={month} onMonth={setMonth} plans={plans} log={log} excluded={dg.excluded} T={T} head={viewSeg} range={range} />
         {planBar}
         {listEmpty ? emptyState : <div className="blocks">{blocks.map(phoneBlock)}</div>}
         {sheets}
@@ -284,7 +287,7 @@ export default function PlanView({ n }) {
   // ----- week view -----
   return (
     <>
-      <DayStrip date={date} onSelect={setDate} info={stripInfo} right={viewSeg} />
+      <DayStrip date={date} onSelect={setDate} info={stripInfo} right={viewSeg} rangeDays={n} />
       {planBar}
       {listEmpty ? emptyState : desktop ? <div className="ptable">{blocks.map(deskRow)}</div> : <div className="blocks">{blocks.map(phoneBlock)}</div>}
       {sheets}

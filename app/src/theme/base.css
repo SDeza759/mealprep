@@ -302,10 +302,13 @@ select.input.sm { height: 36px; font-size: 14px; font-weight: 600; border: 0; }
 .strip-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
 .strip-title { font-size: 17px; font-weight: 700; }
 .strip-wrap { display: flex; align-items: center; gap: 4px; }
-.strip { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.strip { position: relative; display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 .strip::-webkit-scrollbar { display: none; }
-.sday { flex: 0 0 var(--dayw, 48px); scroll-snap-align: start; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 2px 0 2px; border-radius: 12px; }
-.sday-dow { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.sday { position: relative; z-index: 1; flex: 0 0 var(--dayw, 48px); scroll-snap-align: start; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 2px 0 2px; border-radius: 12px; }
+.sday-dow { font-size: 11px; line-height: 14px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+/* the dates Generate will fill: one soft band behind the numbers, from the selected day's circle on
+   (top = .sday padding 2 + weekday label 14 + gap 5) */
+.strip-band { position: absolute; z-index: 0; top: 21px; height: 40px; border-radius: 20px; background: var(--accent-soft); pointer-events: none; transition: left 0.2s ease, width 0.2s ease; }
 .sday-num { position: relative; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; }
 .sday-num svg { position: absolute; inset: 0; pointer-events: none; }
 .sday-fill { width: 40px; height: 40px; border-radius: 20px; display: flex; align-items: center; justify-content: center; font-family: var(--font-num); font-size: 19px; font-weight: 700; line-height: 1; color: var(--fg); transition: background 0.15s, color 0.15s; }
@@ -313,8 +316,7 @@ select.input.sm { height: 36px; font-size: 14px; font-weight: 600; border: 0; }
 .sday.planned .sday-mark { background: var(--muted); }
 .sday.free .sday-fill { color: var(--dim); }
 .sday.today .sday-dow, .sday.today .sday-fill { color: var(--accent-text); }
-.sday.on .sday-fill { background: var(--fg); color: var(--bg); }
-.sday.on.today .sday-fill { background: var(--accent); color: var(--accent-ink); }
+.sday.on .sday-fill { background: var(--accent); color: var(--accent-ink); }
 @media (hover: hover) { .sday:not(.on):hover .sday-fill { background: var(--surface2); } }
 
 /* ---------- Home ---------- */
@@ -344,6 +346,9 @@ select.input.sm { height: 36px; font-size: 14px; font-weight: 600; border: 0; }
 @media (max-width: 359px) { .wkcell-status { font-size: 10.5px; } .wkcell-status svg { display: none; } }
 /* date picker (popover on laptops, sheet on phones) */
 .dpick { display: flex; flex-direction: column; gap: 10px; }
+.save-cal .mcell.compact { height: 46px; }
+.save-sum { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: var(--r-sm); background: var(--surface2); }
+.save-sum-n { font-weight: 500; color: var(--fg2); }
 .menu.dpick-pop { width: 328px; max-width: none; padding: 14px; }
 .hero { display: flex; align-items: center; gap: 22px; }
 .hero-ring-label { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
@@ -437,6 +442,7 @@ select.input.sm { height: 36px; font-size: 14px; font-weight: 600; border: 0; }
 .mcell:hover { background: color-mix(in srgb, var(--surface2) 55%, transparent); }
 .mcell.out { opacity: 0.4; }
 .mcell.on { box-shadow: inset 0 0 0 2px var(--accent); }
+.month.full .mcell.in { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .mcell-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .mcell-num { font-family: var(--font-num); font-size: 16px; font-weight: 700; width: 26px; height: 26px; border-radius: 13px; display: flex; align-items: center; justify-content: center; margin-left: -4px; }
 .mcell.today .mcell-num { background: var(--accent); color: var(--accent-ink); }
@@ -448,9 +454,14 @@ select.input.sm { height: 36px; font-size: 14px; font-weight: 600; border: 0; }
 .mcell.compact:hover { background: transparent; }
 .mcell.compact .mcell-num { margin: 0; width: 34px; height: 34px; border-radius: 17px; font-size: 17px; }
 .mcell.compact.on { box-shadow: none; }
-.mcell.compact.on .mcell-num { background: var(--fg); color: var(--bg); }
+.mcell.compact .mcell-num { position: relative; }
 .mcell.compact.today .mcell-num { background: transparent; color: var(--accent-text); }
-.mcell.compact.today.on .mcell-num { background: var(--accent); color: var(--accent-ink); }
+.mcell.compact.on .mcell-num, .mcell.compact.end .mcell-num { background: var(--accent); color: var(--accent-ink); }
+/* a range of dates: a soft band behind the numbers, from the first day's circle to the last day's */
+.mcell.compact.in::before { content: ''; position: absolute; top: 4px; height: 34px; left: 0; right: 0; background: var(--accent-soft); }
+.mcell.compact.in-a::before { left: 50%; }
+.mcell.compact.in-z::before { right: calc(50% - 17px); border-radius: 0 17px 17px 0; }
+.mcell.compact.in-a.in-z::before { display: none; }
 .mcell.compact .sday-mark { width: 5px; height: 5px; border-radius: 3px; background: var(--muted); }
 .pager { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 .pager::-webkit-scrollbar { display: none; }

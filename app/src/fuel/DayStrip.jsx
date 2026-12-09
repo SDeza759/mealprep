@@ -8,10 +8,11 @@ import { isoDate, addDays, mondayOf, parseIso, todayIso, weekStartOf, weekdayInd
 // Selecting is a tap. Arrows (laptop) and swipes (phone) only move the strip — never the selection.
 // The head row names the month(s) on screen, offers Today when today is off screen or not selected,
 // and holds whatever the caller passes as `right`. `info(iso)` → { planned, free }: planned days get a
-// dot. Fuel › Plan uses this; Home has its own week row (WeekRow.jsx).
+// dot. `rangeDays` draws a soft band from the selected day over that many days — the dates Generate
+// will fill. Fuel › Plan uses this; Home has its own week row (WeekRow.jsx).
 const SPAN = 52 * 7;
 
-export default function DayStrip({ date, onSelect, info, right = null }) {
+export default function DayStrip({ date, onSelect, info, right = null, rangeDays = 1 }) {
   const desktop = useIsDesktop();
   const perView = desktop ? 14 : 7;
   const ref = useRef(null);
@@ -68,6 +69,10 @@ export default function DayStrip({ date, onSelect, info, right = null }) {
   const todayIdx = days.indexOf(today);
   const showToday = date !== today || todayIdx < firstVis || todayIdx > firstVis + perView - 1;
   const goToday = () => { onSelect(today); scrollToIndex(days.indexOf(weekStartOf(today)), true); };
+  // One element for the whole band (no seams between days): from the centre of the selected day's
+  // circle to the right edge of the last day's.
+  const startIdx = days.indexOf(date);
+  const bandDays = startIdx < 0 ? 0 : Math.min(rangeDays, days.length - startIdx);
 
   return (
     <div className="stack-sm" style={{ gap: 8 }}>
@@ -81,6 +86,7 @@ export default function DayStrip({ date, onSelect, info, right = null }) {
       <div className="strip-wrap">
         {desktop && <IconButton icon="chevronLeft" label="Earlier days" size="sm" onClick={() => scrollToIndex(firstVis - 7, true)} />}
         <div className="strip grow" ref={ref} style={{ '--dayw': `${cellW}px` }}>
+          {ready && bandDays > 1 && <span className="strip-band" aria-hidden="true" style={{ left: (startIdx + 0.5) * cellW, width: (bandDays - 1) * cellW + 20 }} />}
           {days.map((iso) => {
             const d = weekdayIndex(iso);
             const it = info(iso);

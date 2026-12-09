@@ -6,6 +6,7 @@ import { useToast } from '../ui/index.jsx';
 import * as ops from '../core/planOps.js';
 import { todayIso, addDaysIso, weekStartOf, weekdayIndex } from './dates.js';
 import { slotEntry, toggleEntry } from './log.js';
+import { landing, applySaved } from './saved.js';
 
 export { isoDate, mondayOf, todayIndex } from './dates.js';
 
@@ -267,64 +268,20 @@ export function useRangeActions() {
     return true;
   }, [T, dg, overrides, setPlans, settings.planDays, patchSettings, toast]);
 
-  // Repeat the last plan: each day in the window copies the most recent earlier day with the same
-  // weekday that has meals (up to eight weeks back). Eaten marks and servings start fresh.
-  const copyPattern = useCallback((fromIso, n) => {
-    // Days copied from the same earlier plan (same source week and group) share a generation, so they
-    // stay one plan; days copied from different plans never get joined by group edits.
-    const base = Date.now();
-    const gens = {};
-    const genFor = (k) => { if (!(k in gens)) gens[k] = base + Object.keys(gens).length; return gens[k]; };
-    let copied = 0;
-    setPlans((prev) => {
-      const weeks = { ...((prev && prev.weeks) || {}) };
-      for (let i = 0; i < n; i++) {
-        const iso = addDaysIso(fromIso, i);
-        const wd = weekdayIndex(iso);
-        if (dg.excluded.includes(wd)) continue;
-        const ws = weekStartOf(iso);
-        let src = null, srcWeek = null, srcWs = null;
-        for (let back = 1; back <= 8 && !src; back++) {
-          const sws = addDaysIso(ws, -7 * back);
-          const w = weeks[sws];
-          if (w && w.days[wd] && w.days[wd].meals.length) { src = w.days[wd]; srcWeek = w; srcWs = sws; }
-        }
-        if (!src) continue;
-        const cur = weeks[ws] || emptyWeek(ws, T);
-        const days = cur.days.slice();
-        days[wd] = { ...JSON.parse(JSON.stringify(src)), day: wd };
-        const gi = ops.findDayGroup(dg.groups, wd);
-        const groups = { ...(cur.groups || {}) };
-        const se = srcWeek.groups && srcWeek.groups[wd];
-        const gen = genFor(`${srcWs}:${se ? `${se.groupIndex}:${se.gen || ''}` : `own${wd}`}`);
-        if (gi !== -1) groups[wd] = { groupIndex: gi, gen }; else delete groups[wd];
-        const tags = ops.dropDayKeys(cur.tags, [wd]);
-        Object.keys(srcWeek.tags || {}).forEach((k) => { if (k.startsWith(`${wd}-`)) tags[k] = srcWeek.tags[k]; });
-        weeks[ws] = { ...cur, days, groups, tags, eaten: ops.dropDayKeys(cur.eaten, [wd]), servings: ops.dropDayKeys(cur.servings, [wd]) };
-        copied++;
-      }
-      return { ...prev, weeks };
-    });
-    if (copied) toast(`Copied ${copied} day${copied === 1 ? '' : 's'} from your last plan.`, { kind: 'ok' });
-    else toast('No earlier plan to copy from yet.', { kind: 'warn' });
-    if (copied && n !== settings.planDays) patchSettings({ planDays: n });
-    return copied;
-  }, [T, dg, setPlans, settings.planDays, patchSettings, toast]);
-
-  // Something to copy from: any earlier day with meals for a weekday in the window.
-  const canCopy = useCallback((fromIso, n) => {
-    for (let i = 0; i < n; i++) {
-      const iso = addDaysIso(fromIso, i);
-      const wd = weekdayIndex(iso);
-      if (dg.excluded.includes(wd)) continue;
-      const ws = weekStartOf(iso);
-      for (let back = 1; back <= 8; back++) {
-        const w = plans.weeks && plans.weeks[addDaysIso(ws, -7 * back)];
-        if (w && w.days[wd] && w.days[wd].meals.length) return true;
-      }
-    }
-    return false;
+  // Where a saved plan would land from a date (free days skipped), and how many of those days
+  // already hold meals.
+  const savedLanding = useCallback((entry, fromIso) => {
+    const isos = landing(entry, fromIso, dg.excluded).map((x) => x.iso);
+    const taken = isos.filter((iso) => { const w = plans.weeks && plans.weeks[weekStartOf(iso)]; const d = w && w.days[weekdayIndex(iso)]; return d && d.meals.length; }).length;
+    return { isos, taken };
   }, [plans, dg]);
+
+  // Load a saved plan onto the calendar from a date. Returns { isos, adjusted }.
+  const loadSaved = useCallback((entry, fromIso) => {
+    let res = null;
+    setPlans((prev) => { res = applySaved(prev, entry, fromIso, { excluded: dg.excluded, T, overrides, emptyWeek }); return res.plans; });
+    return res;
+  }, [T, dg, overrides, setPlans]);
 
   // Days in the window that hold meals — free weekdays included, since an older plan can sit on one.
   const filledCount = useCallback((fromIso, n) => {
@@ -359,7 +316,7 @@ export function useRangeActions() {
     });
   }, [setPlans]);
 
-  return useMemo(() => ({ generateRange, copyPattern, plannedCount, canCopy, filledCount, clearRange }), [generateRange, copyPattern, plannedCount, canCopy, filledCount, clearRange]);
+  return useMemo(() => ({ generateRange, plannedCount, filledCount, clearRange, savedLanding, loadSaved }), [generateRange, plannedCount, filledCount, clearRange, savedLanding, loadSaved]);
 }
 
 export { todayIso };

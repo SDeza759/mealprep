@@ -3,11 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { DAYS_NAMES } from '../core/index.js';
 import { fmtInt } from '../core/display.js';
 import * as ops from '../core/planOps.js';
-import { Button, Row, Tag, Icon, Seg, Confirm, MenuButton, Group, Empty, Bar, MacroDot, cx, useIsDesktop, useToast } from '../ui/index.jsx';
+import { Button, Row, Tag, Icon, Seg, Confirm, MenuButton, Group, Empty, cx, useIsDesktop, useToast } from '../ui/index.jsx';
 import { usePlansDoc, useTargets, useDayGroups, useUnits, usePlanActionsFor, useRangeActions, useSettings, useLog, emptyWeek } from './hooks.js';
 import { useSelectedDate } from './selection.js';
 import { weekStartOf, weekdayIndex, todayIso, isoDate, parseIso } from './dates.js';
-import { MACROS, MONTH_LONG, fmtDaySpan, fmtDayNum, fmtLongDate, plural } from './common.js';
+import { MONTH_LONG, fmtDaySpan, fmtDayNum, fmtLongDate, plural } from './common.js';
 import { planRows, planBlocks, dayOf } from './derive.js';
 import { Kcal, MacroLine, ZoneStatus } from './bits.jsx';
 import DayStrip from './DayStrip.jsx';
@@ -16,29 +16,20 @@ import MealDetailSheet from './MealDetailSheet.jsx';
 import SwapSheet from './SwapSheet.jsx';
 import MonthGrid, { MonthPager, monthOf, monthCells } from './MonthGrid.jsx';
 
-const STAT_DEFS = [
-  { key: 'calories', tKey: 'calories', label: 'Calories', color: 'var(--accent)', unit: 'kcal' },
-  ...MACROS.map((m) => ({ ...m, unit: 'g' })),
-];
-
-function SummaryStats({ s, T }) {
+// The daily average in one line: label, kcal + macros, and (optionally) how many days are off target.
+function AvgLine({ label, avg, status }) {
   return (
-    <div className="stats">
-      {STAT_DEFS.map((d) => (
-        <div key={d.key} className="stat">
-          <span className="stat-label">{d.key !== 'calories' && <MacroDot color={d.color} />}Avg {d.label.toLowerCase()}</span>
-          <span className="stat-num">{fmtInt(s.avg[d.key])}<span className="unit">{d.unit}</span></span>
-          <Bar value={s.avg[d.key]} target={T[d.tKey]} color={d.color} thin />
-          <span className="tiny muted">{s.pcts ? Math.round(s.pcts[d.key]) : 0}% of {fmtInt(T[d.tKey])}</span>
-        </div>
-      ))}
+    <div className="plan-avg">
+      <div className="plan-avg-main"><span className="tiny muted">{label}</span><MacroLine m={avg} /></div>
+      {status}
     </div>
   );
 }
 
-// Fuel › Plan. A rolling list from the selected day: days that share one plan collapse into a block
-// (meals listed once), unplanned runs and free days collapse too. Meals open the meal sheet; the
-// block menu holds the rarer actions (add, regenerate, clear a day).
+// Fuel › Plan. Under the days sits one line: the week setup (left) and the daily average (right on
+// laptops, below on phones). Then a rolling list from the selected day: days that share one plan
+// collapse into a block (meals listed once), unplanned runs and free days collapse too. Meals open
+// the meal sheet; the block menu holds the rarer actions (add, regenerate, clear a day).
 export default function PlanView({ n }) {
   const desktop = useIsDesktop();
   const navigate = useNavigate();
@@ -236,14 +227,14 @@ export default function PlanView({ n }) {
     </Group>
   );
 
-  const phoneSummary = !listEmpty && (
-    <div className="plan-summary">
-      <div className="stack-xs">
-        <span className="tiny muted">Daily average · {plural(summary.n, 'day')}</span>
-        <MacroLine m={summary.avg} />
-      </div>
-      {offDays ? <span className="status off"><Icon name="alert" size={15} stroke={2.2} />{plural(offDays, 'day')} off target</span>
-        : <span className="status ok"><Icon name="checkCircle" size={15} stroke={2.2} />All on target</span>}
+  const planBar = (
+    <div className="planbar">
+      <DaysPanel />
+      {!listEmpty && (
+        <AvgLine label={`Daily average · ${plural(summary.n, 'day')}`} avg={summary.avg}
+          status={offDays ? <span className="status off"><Icon name="alert" size={15} stroke={2.2} />{plural(offDays, 'day')} off target</span>
+            : <span className="status ok"><Icon name="checkCircle" size={15} stroke={2.2} />{desktop ? 'Every day on target' : 'All on target'}</span>} />
+      )}
     </div>
   );
 
@@ -272,13 +263,10 @@ export default function PlanView({ n }) {
         <>
           <MonthGrid date={date} onSelect={setDate} onOpenWeek={(iso) => { setDate(iso); patchSettings({ planView: 'week' }); }}
             month={month} onMonth={setMonth} plans={plans} log={log} excluded={dg.excluded} T={T} head={viewSeg} />
-          <DaysPanel />
-          {ms.n > 0 && (
-            <div className="section">
-              <div className="section-head"><h2 className="eyebrow" style={{ margin: 0 }}>{MONTH_LONG[month.m]} · {plural(ms.n, 'planned day')}</h2></div>
-              <Group pad><SummaryStats s={ms} T={T} /></Group>
-            </div>
-          )}
+          <div className="planbar">
+            <DaysPanel />
+            {ms.n > 0 && <AvgLine label={`${MONTH_LONG[month.m]} daily average · ${plural(ms.n, 'day')}`} avg={ms.avg} />}
+          </div>
           {sheets}
         </>
       );
@@ -286,8 +274,7 @@ export default function PlanView({ n }) {
     return (
       <>
         <MonthPager date={date} onSelect={setDate} month={month} onMonth={setMonth} plans={plans} log={log} excluded={dg.excluded} T={T} head={viewSeg} />
-        <DaysPanel />
-        {phoneSummary}
+        {planBar}
         {listEmpty ? emptyState : <div className="blocks">{blocks.map(phoneBlock)}</div>}
         {sheets}
       </>
@@ -298,25 +285,8 @@ export default function PlanView({ n }) {
   return (
     <>
       <DayStrip date={date} onSelect={setDate} info={stripInfo} right={viewSeg} />
-      <DaysPanel />
-      {listEmpty ? emptyState : desktop ? (
-        <>
-          <div className="section">
-            <div className="section-head">
-              <h2 className="eyebrow" style={{ margin: 0 }}>Daily average · {plural(summary.n, 'planned day')}</h2>
-              {offDays ? <span className="status off"><Icon name="alert" size={15} stroke={2.2} />{plural(offDays, 'day')} off target</span>
-                : <span className="status ok"><Icon name="checkCircle" size={15} stroke={2.2} />Every day on target</span>}
-            </div>
-            <Group pad><SummaryStats s={summary} T={T} /></Group>
-          </div>
-          <div className="ptable">{blocks.map(deskRow)}</div>
-        </>
-      ) : (
-        <>
-          {phoneSummary}
-          <div className="blocks">{blocks.map(phoneBlock)}</div>
-        </>
-      )}
+      {planBar}
+      {listEmpty ? emptyState : desktop ? <div className="ptable">{blocks.map(deskRow)}</div> : <div className="blocks">{blocks.map(phoneBlock)}</div>}
       {sheets}
     </>
   );

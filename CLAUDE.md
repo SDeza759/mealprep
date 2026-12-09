@@ -46,7 +46,7 @@ Path `/Users/sebas/Desktop/MealPrep/`.
     slot; a dot marks planned days), `WeekRow.jsx` (Home's days: seven tiles starting at today — eaten-progress ring + one-word
     status; arrows/swipe page by 7 days, Today, `DatePick`), `DatePick.jsx` ("Pick a date": one compact month, popover on laptops,
     sheet on phones),
-    `DaysPanel.jsx` ("Week setup": a 7-column bar where each unit spans its days — meals a day + cook day; Edit = day picker +
+    `DaysPanel.jsx` ("Week setup": closed = one line from `setupSummary` — "2 meals a day · Mon–Wed share meals, Sun free" + Edit setup; open = a 7-column bar where each unit spans its days + day picker +
     shares-meals-with chips, meals stepper, cook day — no sheet), `MonthGrid.jsx` (`MonthCells` 42-cell Monday-first grid,
     read-only; default export = laptop calendar; `MonthPager` = phone, ±13 months scroll-snapped, compact cells; exports
     `monthOf`/`monthCells`), `grocery.js` (`groceryForWindow` over a rolling date window), `PlanView.jsx` (the rolling list
@@ -174,13 +174,13 @@ else shake-planned in-zone, else least-bad + deficit shake.
   "Next 7 days · 6 days planned"; one step back is "Last 7 days · 3 of 6 days on target"; further away, the date range.
   Selected tile = accent outline; today's label reads "Today" in accent. Arrows (and a swipe on phones) page by seven days
   and never change the selection; a Today button appears when away; "Pick a date" opens one month (dots = planned days). The plan's shape (groups, meals a day, cook days, free days) is edited on the plan screen (`DaysPanel`,
-  "Week setup"), shown as a 7-column bar by default.
+  "Week setup"), shown as ONE LINE of plain words with an "Edit setup" link (user's call, 2026-12-08 — the bar only appears while editing), so the plan starts right under the days.
 - **Phone and laptop offer the same actions** (user's call): empty list = "Nothing planned yet" + targets with a Change link +
   Repeat last plan / Add a meal / Plan just <day|unit>. Per block (⋯ menu — action sheet on phones, popover on laptops):
   Add a meal, Regenerate <unit>, Remove the protein shake, Clear <day> (one entry per day, asks first; `clearDay` empties
   that day only — its group keeps the shared plan, grocery/Cook day drop it). "Cook <day>" button on blocks with batch
   meals opens Cook Day. Fuel header ⋯: Repeat last plan, Saved plans, Clear the week of <dates> (asks first). Phone shows a
-  one-line daily average; the laptop shows a 4-stat row. Differences left on purpose are form-factor only.
+  one-line daily average and so does the laptop (same row as the setup line, right-aligned — `.planbar`; no stat boxes). Differences left on purpose are form-factor only.
 - **No intermediate sheets for things a screen already shows** (user's call): generation is inline on Fuel, no
   form. **Home stays simple**: the day (title "Today"/weekday), what's left (the ring FILLS with eaten kcal; "kcal left",
   "kcal short" on past days, "over" in warn), meals with a round eaten check, and one "Meal plan" link to Fuel. No
@@ -231,7 +231,7 @@ else shake-planned in-zone, else least-bad + deficit shake.
   by recipe name and go stale on RECIPE renames until regenerated. An INGREDIENT rename must be added to
   `INGREDIENT_RENAMES` (app/src/store/migrate.js) and to `MEAT_INGREDIENTS` in both `index.html` and `display.js`. The macro-audit build fails if a record name
   is missing from the registry (rename records after any registry rename).
-- The Fuel strip uses `.sday*` classes; Home's week row `.wkrow`/`.wkcell*`; Week setup `.wk-*` (`.wk-bar`, `.wk-seg`,
+- The Fuel strip uses `.sday*` classes; Home's week row `.wkrow`/`.wkcell*`; Week setup `.wk-*` (`.wk-line`, `.wk-bar`, `.wk-seg`,
   `.wk-day` — don't confuse the two); plan blocks `.block*` (phone) and `.prow`/`.pcell` (laptop).
   Sheets are bottom sheets under 900px, centred modals above; `useIsDesktop()` (in `src/ui`) is the breakpoint hook.
   A row that holds a `Check` must be `Row nested` (a div) — a button inside a button is invalid HTML.

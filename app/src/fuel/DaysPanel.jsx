@@ -3,12 +3,39 @@ import { DAYS_NAMES } from '../core/index.js';
 import * as ops from '../core/planOps.js';
 import { Chip, Stepper, Icon, Button, cx } from '../ui/index.jsx';
 import { useDayGroups, useUnits, useTargets } from './hooks.js';
-import { SHORT } from './common.js';
+import { SHORT, plural } from './common.js';
 
 // Week setup — the plan's shape, on the plan screen: which days share meals (cook once, eat on
-// each), meals a day, the cook day for each group, free days. A 7-column bar shows it at a glance;
-// Edit turns the bar into a day picker with the choices for the picked day underneath. Changes
-// shape what gets generated next; days already planned keep their meals.
+// each), meals a day, the cook day for each group, free days. Closed, it is one line of plain
+// words ("2 meals a day · Mon–Wed share meals, Sun free") with an Edit setup link; open, a
+// 7-column bar and a day picker with the choices for the picked day underneath. Changes shape what
+// gets generated next; days already planned keep their meals.
+
+const listText = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+// Weekdays as runs: [0,1,2] → ["Mon–Wed"], [0,2] → ["Mon", "Wed"].
+function dayRuns(days) {
+  const runs = [];
+  days.slice().sort((a, b) => a - b).forEach((d) => {
+    const r = runs[runs.length - 1];
+    if (r && d === r[r.length - 1] + 1) r.push(d); else runs.push([d]);
+  });
+  return runs.map((r) => (r.length === 1 ? SHORT[r[0]] : `${SHORT[r[0]]}–${SHORT[r[r.length - 1]]}`));
+}
+
+// The setup in one line: meals a day, then which days share meals and which are free.
+export function setupSummary(units, excluded) {
+  if (!units.length) return { meals: 'Every day is free', pattern: 'nothing gets planned' };
+  const counts = [...new Set(units.map((u) => u.meals))].sort((a, b) => a - b);
+  const meals = counts.length === 1 ? `${plural(counts[0], 'meal')} a day` : `${counts[0]}–${counts[counts.length - 1]} meals a day`;
+  const shared = units.filter((u) => u.days.length > 1).map((u) => dayRuns(u.days));
+  const parts = [];
+  if (shared.length === 1) parts.push(`${listText(shared[0])} share meals`);
+  else if (shared.length > 1) {
+    parts.push(shared.every((runs) => runs.length === 1) ? `${listText(shared.map((runs) => runs[0]))} each share meals` : `${shared.length} groups of days share meals`);
+  } else if (units.length > 1) parts.push('different meals each day');
+  if (excluded.length) parts.push(`${listText(dayRuns(excluded))} free`);
+  return { meals, pattern: parts.join(', ') };
+}
 
 // Runs of consecutive weekdays that belong to the same unit (or are free), for the bar.
 function segments(units, excluded) {
@@ -79,23 +106,13 @@ export default function DaysPanel() {
     patch({ cookDays });
   };
 
-  const head = (
-    <div className="section-head" style={{ alignItems: 'center' }}>
-      <h2 className="eyebrow" style={{ margin: 0 }}>Week setup</h2>
-      {open
-        ? <Button size="sm" variant="plain" onClick={() => setOpen(false)}>Done</Button>
-        : <Button size="sm" variant="quiet" icon="edit" onClick={() => setOpen(true)}>Edit</Button>}
-    </div>
-  );
-
   if (!open) {
+    const s = setupSummary(units, dg.excluded);
     return (
-      <div className="wk">
-        {head}
-        <button type="button" onClick={() => setOpen(true)} aria-label="Edit week setup" style={{ display: 'block', width: '100%' }}>
-          {units.length ? <Bar units={units} excluded={dg.excluded} cookDays={dg.cookDays} /> : <div className="small muted">Every day is free — nothing gets planned.</div>}
-        </button>
-      </div>
+      <button type="button" className="wk-line" onClick={() => setOpen(true)} title="Week setup: meals a day, days that share meals, free days and cook days">
+        <span><b>{s.meals}</b>{s.pattern ? ` · ${s.pattern}` : ''}</span>
+        <span className="link">Edit setup</span>
+      </button>
     );
   }
 
@@ -105,8 +122,11 @@ export default function DaysPanel() {
   const shared = pickUnit && pickUnit.days.length > 1;
 
   return (
-    <div className="wk group pad" style={{ gap: 12 }}>
-      {head}
+    <div className="wk wk-open group pad" style={{ gap: 12 }}>
+      <div className="section-head" style={{ alignItems: 'center' }}>
+        <h2 className="eyebrow" style={{ margin: 0 }}>Week setup</h2>
+        <Button size="sm" variant="plain" onClick={() => setOpen(false)}>Done</Button>
+      </div>
       <div className="wk-days" role="tablist" aria-label="Pick a day">
         {[0, 1, 2, 3, 4, 5, 6].map((d) => (
           <button key={d} type="button" role="tab" aria-selected={pick === d} className={cx('wk-day', pick === d && 'on')} onClick={() => setPick(d)}>{SHORT[d]}</button>

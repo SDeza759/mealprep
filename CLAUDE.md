@@ -11,8 +11,8 @@ React 19, react-router 7, idb, @fontsource Barlow) and ships as an installable P
 Path `/Users/sebas/Desktop/MealPrep/`.
 
 ## File Map
-- **Core (shared with the harness, never import directly):** `data.js` (`INGREDIENT_REGISTRY` 146,
-  `RECIPES` 139, `RECIPE_SPICE_OVERRIDES`, `RECIPE_COOKING_DATA`, `UNIT_INGREDIENTS`,
+- **Core (shared with the harness, never import directly):** `data.js` (`INGREDIENT_REGISTRY` 157,
+  `RECIPES` 160, `RECIPE_SPICE_OVERRIDES`, `RECIPE_COOKING_DATA`, `UNIT_INGREDIENTS`,
   `INGREDIENT_CATEGORIES`, `GROCERY_COUNTABLE`, `DAYS_NAMES`), `algorithm.js` (`generatePlan`,
   `adjustDayMeals`, `selectVariant`, `solveDayShakeAware`, `PROTEIN_SHAKE`, `setRandomSeed`,
   `initializeData`, mutable `state`), `grocery.js`. Classic scripts (globals + CommonJS guard), NOT ES modules.
@@ -84,7 +84,7 @@ Path `/Users/sebas/Desktop/MealPrep/`.
 - App: `cd app && npm install && npm run dev` (launch config `dialed`, :5173). Build: `npm run build` →
   `app/dist`. Icons: `npm run icons`. Old app: launch config `mealprep` (:8777).
 - **Gate before calling any data/algorithm change done**: `node tests/run.js validator` (700/700),
-  `node tests/run.js simulator` (7000/7000, 139/139), `node audit/cuisine-audit/phase-b/hygiene.js`.
+  `node tests/run.js simulator` (7000/7000, 160/160), `node audit/cuisine-audit/phase-b/hygiene.js`.
   `--seed=N` / `setRandomSeed(n)` replays a week. Verify UI changes in the browser (phone + desktop).
 
 ## Documents (IndexedDB, all optional, merged over defaults)
@@ -242,7 +242,11 @@ else shake-planned in-zone, else least-bad + deficit shake.
 - **Hosting: GitHub Pages via `pages.yml`** (already wired, free, same origin as the old app so its
   localStorage migrates on first launch). Cloudflare Pages is the upgrade for a custom domain.
   Base path = repo name; deep links work through `404.html`.
-- **Peruvian recipes are research-backed**; don't genericize. All 139 were held to that bar.
+- **Peruvian recipes are research-backed**; don't genericize. All 160 were held to that bar.
+- **A dish is written to its traditional version** (user's call, 2026-12-09, when 21 dishes came in from a cookbook's
+  idea list — the book was a source of ideas only, never of text or amounts): look the dish up, keep its defining
+  ingredients and method, file it under its real cuisine (new ones are fine: Turkish, Filipino, British). So: Texas
+  chili has no beans, lasagna has no mozzarella or ricotta, a cheesesteak is ribeye, a smash burger is 80/20.
 - **Harness resets `state` ONCE** before the week loop. **All randomness via `rng()`**.
 - **Grocery shows store-scale units** (decimal lbs, ounces beside it in small type; kg/g metric); **counts are eggs
   only**; no produce counts. Recipe and meal lines stay grams (meats add oz for imperial).
@@ -286,7 +290,13 @@ else shake-planned in-zone, else least-bad + deficit shake.
   ingredient; no phantoms). Aim ≥5 recipes/ingredient.
 - Zero-macro seasonings live in `RECIPE_SPICE_OVERRIDES` — but `White Wine`, `Mirin`, `Dry Sherry`, `Sugar`,
   `Worcestershire Sauce`, `Parsley` are registry rows; filing one as a spice discards calories.
-- Cooking liquid goes in step text, proportional to grams; never a `Water` ingredient.
+- Cooking liquid goes in step text, proportional to grams; never a `Water` ingredient (stock and dashi too).
+- One row per kind of starch, the shape goes in the step: `Pasta` is also orzo and lasagne sheets, `Ramen Noodles` chow
+  mein noodles, `Rice Noodles` the wide sen yai. `French Roll` is the long white roll of a banh mi and of a cheesesteak.
+  `French Roll` and `Burger Bun` are unit ingredients (the solver never scales them). Sauces carry label values
+  (`Oyster Sauce`, `Green Curry Paste`).
+- A new registry or spice name joins the hygiene vocabulary: any recipe whose steps say it must carry it. Check the
+  existing steps before choosing a name, and write "bun", "cream", "mustard" loosely in recipes that do not carry the row.
 - canAdjust: ≥50 cal, not spice, not soy sauce; unit items fixed. Shake 25P/3C/1F/120cal, 1/day.
 - UI: tokens only (`var(--…)`), `.num` for numbers (Barlow Condensed), `.eyebrow` for section labels only, fixed macro
   colours always text-labelled (`MacroLine`, dots + names — never an unlabelled colour bar), inline SVG icons, ≥44px
@@ -300,7 +310,7 @@ else shake-planned in-zone, else least-bad + deficit shake.
 - Add Train/Body summaries to Home once those sections exist (the old placeholder tiles were removed on purpose).
 - Remove the `?fresh` review link (`FreshStart` in `app/src/App.jsx` + its CLAUDE.md rule) before the public launch;
   keep More › Backup › Erase everything.
-- Data backlog: 72 thin ingredients (<5 recipes), `Wild Rice` missing from the registry.
+- Data backlog: 73 thin ingredients (<5 recipes), `Wild Rice` missing from the registry.
 - Ingredient overrides have no editor (data pass-through only).
 - Milestone 2 per the user's build order: Body (weight log + trend + adaptive calories), Habits on Home,
   off-plan meal logging that re-solves the rest of the day, per-weekday lifting toggle (+20 g carbs) until

@@ -10,7 +10,7 @@ export const MEAT_INGREDIENTS = new Set([
   'Ground Lamb',
   'Salmon Fillet', 'Cod', 'Ahi Tuna', 'Shrimp',
   'Bacon', 'Canned Tuna', 'Clams', 'Flank Steak', 'Lamb Shoulder', 'Pork Shoulder',
-  'Sea Bass',
+  'Sea Bass', 'Ribeye Steak',
 ]);
 
 // Counts are shown for eggs only (S19, user's call): other unit items vary too much in real size

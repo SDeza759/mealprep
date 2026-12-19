@@ -5,11 +5,12 @@
 //     every member of that day's plan-time group;
 //   • manual re-solves anchor at the recipe as written (baseMealIngredients), never at the previous
 //     solution;
-//   • shakes stay rare: shakeless in-zone first, planned shake second, and the >10%-low safety net;
-//     a day whose shake the user removed (noShake) never gets one back until it is regenerated;
+//   • the solver decides the shake together with the amounts (never bolted on afterwards): none if
+//     the meals can be on target alone, one if that is what puts the day on target; a day whose
+//     shake the user removed (noShake) never gets one back until it is regenerated;
 //   • the plan is a dense 7-array with nulls for days that have no entry.
 import {
-  RECIPES, PROTEIN_SHAKE, DAYS_NAMES, adjustDayMeals, solveDayShakeAware,
+  RECIPES, PROTEIN_SHAKE, DAYS_NAMES, solveDay,
   applyIngredientOverrides, selectVariant, round1, generatePlan,
 } from './index.js';
 
@@ -300,22 +301,15 @@ function sumMacros(ings) {
 function roundTotals(t) { return { calories: round1(t.calories), carbs: round1(t.carbs), protein: round1(t.protein), fat: round1(t.fat) }; }
 function cloneMeal(meal) { return { ...meal, ingredients: meal.ingredients.map((i) => ({ ...i })) }; }
 
-// Rebuild one day from a fixed meal list. `shakeless` is the remove-shake path: plain solve,
-// no shake, and the day is marked noShake so later edits don't sneak one back.
+// Rebuild one day from a fixed meal list. `shakeless` is the remove-shake path: no shake, and the
+// day is marked noShake so later edits don't sneak one back. Returns { day, possible }:
+// `possible` false = the solver has proven that no amounts put these meals on target.
 function computeDay(srcDay, meals, T, overrides, { shakeless = false } = {}) {
   const isEmpty = meals.length === 0;
   const noShake = shakeless || !!srcDay.noShake;
-  let mealData = mealDataFor(meals, overrides);
-  let planShake = false;
-  if (!isEmpty) {
-    if (noShake) {
-      adjustDayMeals(mealData, T.calories, T.carbGrams, T.proteinGrams, T.fatGrams);
-    } else {
-      const solved = solveDayShakeAware(mealData, T.calories, T.carbGrams, T.proteinGrams, T.fatGrams);
-      mealData = solved.mealData;
-      planShake = solved.planShake;
-    }
-  }
+  const mealData = mealDataFor(meals, overrides);
+  const solved = isEmpty ? null
+    : solveDay(mealData, T.calories, T.carbGrams, T.proteinGrams, T.fatGrams, { shake: noShake ? false : 'auto' });
   const totals = { calories: 0, carbs: 0, protein: 0, fat: 0 };
   const rebuilt = mealData.map((md, idx) => {
     const mt = sumMacros(md.ingredients);
@@ -327,16 +321,18 @@ function computeDay(srcDay, meals, T, overrides, { shakeless = false } = {}) {
       ingredients: md.ingredients, totalMacros: mt,
     };
   });
-  // A PLANNED shake is unconditional (the solve budgeted for it); otherwise the >10%-low net.
+  // The shake is the solver's call, made with the amounts — the meals were sized around it.
   let proteinShake = null;
-  if (!isEmpty && !noShake && (planShake || T.proteinGrams - totals.protein > T.proteinGrams * 0.10)) {
+  if (solved && solved.planShake) {
     proteinShake = { ...PROTEIN_SHAKE };
     totals.calories += proteinShake.calories; totals.carbs += proteinShake.carbs;
     totals.protein += proteinShake.protein; totals.fat += proteinShake.fat;
   }
   const day = { ...srcDay, meals: rebuilt, totals: roundTotals(totals), proteinShake };
   if (shakeless) day.noShake = true;
-  return day;
+  // Never claim "cannot be done" without proof — and not for a day whose shake the user removed,
+  // where a shake might be exactly what is missing.
+  return { day, possible: !solved || noShake || solved.reachable || !solved.proven };
 }
 
 // Array.from over all 7 indices — the plan may hold nulls and map would skip holes.
@@ -380,8 +376,8 @@ export function swapMeal({ days, planGroups, di, mi, recipe, T, overrides, isAdd
   const newMeals = isAdd
     ? srcDay.meals.map(cloneMeal).concat([newMeal])
     : srcDay.meals.map((m, i) => (i === mi ? newMeal : cloneMeal(m)));
-  const day = computeDay(srcDay, newMeals, T, overrides);
-  return { days: writeMembers(days, members, day), members, zone: zoneCheck(day.totals, T) };
+  const { day, possible } = computeDay(srcDay, newMeals, T, overrides);
+  return { days: writeMembers(days, members, day), members, zone: zoneCheck(day.totals, T), possible };
 }
 
 // Remove a meal and re-solve the rest. Removing the last meal empties the day (no solve, no shake).
@@ -390,8 +386,8 @@ export function removeMeal({ days, planGroups, di, mi, T, overrides }) {
   if (!srcDay || srcDay.meals.length < 1) return null;
   const members = planGroupMembers(days, planGroups, di);
   const remaining = srcDay.meals.filter((_, i) => i !== mi);
-  const day = computeDay(srcDay, remaining, T, overrides);
-  return { days: writeMembers(days, members, day), members, zone: zoneCheck(day.totals, T), isEmpty: remaining.length === 0 };
+  const { day, possible } = computeDay(srcDay, remaining, T, overrides);
+  return { days: writeMembers(days, members, day), members, zone: zoneCheck(day.totals, T), possible, isEmpty: remaining.length === 0 };
 }
 
 // Drop the day's shake and accept the best shakeless solve, even off-zone (user's call, S18).
@@ -399,12 +395,12 @@ export function removeShake({ days, planGroups, di, T, overrides }) {
   const srcDay = days[di];
   if (!srcDay || !srcDay.proteinShake) return null;
   const members = planGroupMembers(days, planGroups, di);
-  const day = computeDay(srcDay, srcDay.meals, T, overrides, { shakeless: true });
-  return { days: writeMembers(days, members, day), members, zone: zoneCheck(day.totals, T), shakeSlot: srcDay.meals.length };
+  const { day, possible } = computeDay(srcDay, srcDay.meals, T, overrides, { shakeless: true });
+  return { days: writeMembers(days, members, day), members, zone: zoneCheck(day.totals, T), possible, shakeSlot: srcDay.meals.length };
 }
 
 // Re-solve a day's own meals against the targets (a saved plan loaded under different targets).
-export function resolveDay(day, T, overrides) { return computeDay(day, day.meals.map(cloneMeal), T, overrides); }
+export function resolveDay(day, T, overrides) { return computeDay(day, day.meals.map(cloneMeal), T, overrides).day; }
 
 export function densify(p) { return Array.from({ length: 7 }, (_, i) => p[i] || null); }
 

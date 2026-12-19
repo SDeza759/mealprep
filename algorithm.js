@@ -128,397 +128,772 @@ function applyIngredientOverrides(ingredients, overrides) {
 // rescueProteinGap, boostTotals, boostProPct, bestRescueMi, boostMi — all confirmed absent.
 
 
-// ===== SOLVER: gradient-descent macro-balance adjuster =====
-function adjustDayMeals(allMealData, targetCal, targetCarbs, targetProtein, targetFat, suppressDiag) {
-  var targets = [targetCal, targetCarbs, targetProtein, targetFat];
+// ===== PROTEIN SHAKE (single definition) =====
+// One scoop, max one per day, never a meal card.
+var PROTEIN_SHAKE = { scoops: 1, protein: 25, carbs: 3, fat: 1, calories: 120 };
+
+// ===== TINY LP: minimise c·x subject to A x <= b, x >= 0 =====
+// Dense two-phase simplex with Bland's rule (cannot cycle). Returns null when no x satisfies the
+// rows, else { x, obj }. The problems here are small: 10–60 variables.
+function lpMin(c, A, b) {
+  var EPS = 1e-9;
+  var m = A.length, n = c.length, i, j;
+  var nArt = 0;
+  for (i = 0; i < m; i++) if (b[i] < 0) nArt++;
+  var N = n + m + nArt;
+  var T = new Array(m), basis = new Array(m), ai = 0;
+  for (i = 0; i < m; i++) {
+    var row = new Float64Array(N + 1), sg = b[i] < 0 ? -1 : 1, Ai = A[i];
+    for (j = 0; j < n; j++) row[j] = sg * Ai[j];
+    row[n + i] = sg;
+    row[N] = sg * b[i];
+    if (sg < 0) { row[n + m + ai] = 1; basis[i] = n + m + ai; ai++; } else basis[i] = n + i;
+    T[i] = row;
+  }
+  function pivot(r, col) {
+    var pr = T[r], pv = pr[col], k, q;
+    for (k = 0; k <= N; k++) pr[k] /= pv;
+    for (q = 0; q < m; q++) {
+      if (q === r) continue;
+      var f = T[q][col];
+      if (f === 0) continue;
+      var rq = T[q];
+      for (k = 0; k <= N; k++) rq[k] -= f * pr[k];
+    }
+    basis[r] = col;
+  }
+  // z = the objective row (reduced costs), carried through the pivots.
+  function run(cost, maxCol) {
+    var z = new Float64Array(N + 1), k, q;
+    for (k = 0; k < N; k++) z[k] = cost[k];
+    for (q = 0; q < m; q++) {
+      var cb = cost[basis[q]];
+      if (cb !== 0) { var rq = T[q]; for (k = 0; k <= N; k++) z[k] -= cb * rq[k]; }
+    }
+    for (var it = 0; it < 50000; it++) {
+      var col = -1;
+      for (k = 0; k < maxCol; k++) if (z[k] < -EPS) { col = k; break; }
+      if (col === -1) return true;
+      var r = -1, best = Infinity;
+      for (q = 0; q < m; q++) {
+        var a = T[q][col];
+        if (a > EPS) {
+          var ratio = T[q][N] / a;
+          if (ratio < best - 1e-12 || (ratio <= best + 1e-12 && (r === -1 || basis[q] < basis[r]))) { best = ratio; r = q; }
+        }
+      }
+      if (r === -1) return false; // unbounded: cannot happen here, every variable is boxed
+      pivot(r, col);
+      var f = z[col];
+      if (f !== 0) { var pr = T[r]; for (k = 0; k <= N; k++) z[k] -= f * pr[k]; }
+    }
+    return false;
+  }
+  if (nArt) {
+    var cost1 = new Float64Array(N);
+    for (j = n + m; j < N; j++) cost1[j] = 1;
+    run(cost1, N);
+    var w = 0;
+    for (i = 0; i < m; i++) if (basis[i] >= n + m) w += T[i][N];
+    if (w > 1e-7) return null;
+    for (i = 0; i < m; i++) {
+      if (basis[i] >= n + m) {
+        for (j = 0; j < n + m; j++) if (Math.abs(T[i][j]) > 1e-7) { pivot(i, j); break; }
+      }
+    }
+  }
+  var cost2 = new Float64Array(N);
+  for (j = 0; j < n; j++) cost2[j] = c[j];
+  if (!run(cost2, n + m)) return null;
+  var x = new Array(n), obj = 0;
+  for (j = 0; j < n; j++) x[j] = 0;
+  for (i = 0; i < m; i++) if (basis[i] < n) x[basis[i]] = T[i][N];
+  for (j = 0; j < n; j++) obj += c[j] * x[j];
+  return { x: x, obj: obj };
+}
+
+// ===== EXACT DAY SOLVER =====
+// The rules about WHAT may change are the same as ever: an ingredient scales between 0.5x and 3.0x
+// of the recipe unless it is a spice, soy sauce, counted in units, or under 50 kcal; eggs move in
+// 50 g steps, and an egg that only binds stays as written. What changed is HOW the amounts are
+// found. The old solver walked downhill from the recipe and stopped at the first acceptable point,
+// so it could miss a day that existed, and it had no say in how the calories were split. Each
+// question is now put to a linear programme, which answers it exactly:
+//   Can the day be on target (all four numbers within 5%)? If these meals can do it, it is found.
+//   Then, in this order,
+//     1. the most even calorie split between the meals (a miss beyond ACC counts against it, so a
+//        sliver of evenness is never bought with a day that only just scrapes into the zone),
+//     2. each meal scaled as proportionally as possible (the least stretched recipe),
+//     3. totals as close to the targets as 1 and 2 leave room for.
+//   If it cannot be on target, the totals are the closest there are (least squares on the four
+//   percentages, calories and protein counted double), and steps 1–3 follow for whatever freedom
+//   is left: a number that ended up outside the zone stays put, one inside stays inside.
+// opts.shake: false = no shake · true = one shake is part of the day · 'auto' = no shake if the
+// meals can be on target alone; else a shake if that puts the day on target; else, on a day that
+// cannot be on target, a shake only when protein is below the zone without one and the day ends
+// up closer with it (the amounts are then solved WITH the shake, not around it).
+// Returns { planShake, onTarget, reachable, proven, bestMiss, totals, mealCal }; reachable false
+// with proven true = no amounts put these meals on target.
+var DAY_SOLVE = {
+  LO: 0.5, HI: 3.0,
+  ZONE: 0.05,       // the one fixed rule: every number within 5% of its target
+  ZONE_SAFE: 0.048, // aimed at when reachable, so rounding to whole grams cannot tip a day out
+  EVEN: 0.02,       // meals within 2% of an even share of each other count as even
+  ACC: 0.02,        // totals within 2% count as exact
+  MISS_COST: 2,     // a point of miss beyond ACC weighs as much as 2 points of unevenness
+  STRETCH_COST: 0.06,  // a full 1x of stretch inside a meal weighs as much as this much unevenness
+  OFF_W: [2, 1, 2, 1], // a day that cannot be on target: calories and protein count double (carbs and fat once)
+  MAX_CHOICES: 256  // egg amounts move in 50 g steps; up to this many combinations are all tried
+};
+
+function solveDay(allMealData, targetCal, targetCarbs, targetProtein, targetFat, opts) {
+  opts = opts || {};
+  var C = DAY_SOLVE;
+  var T = [targetCal, targetCarbs, targetProtein, targetFat];
   var macroKeys = ["calories", "carbs", "protein", "fat"];
+  var M = allMealData.length, k, i, j;
+  var SH = [PROTEIN_SHAKE.calories, PROTEIN_SHAKE.carbs, PROTEIN_SHAKE.protein, PROTEIN_SHAKE.fat];
 
-  // ===== SETUP: classify ingredients, build linear system =====
-  // Partition all ingredients into fixed (non-adjustable) and adjustable.
-  // For adjustable ingredients, record their macro coefficients (macros at 1x scale)
-  // so the solver can find optimal scale factors s_i ∈ [0.5, 3.0].
-  var baseline = [0, 0, 0, 0]; // summed macros from non-adjustable ingredients
-  var vars = []; // adjustable: {mi, ii, grams0, A:[cal,carbs,pro,fat], perGram:[...], isEgg, isBinderEgg}
-  var mealFixedCal = []; // per-meal calories from non-adjustable ingredients (for the balance pass)
-  allMealData.forEach(function() { mealFixedCal.push(0); });
-
+  // ----- classify ingredients -----
+  var baseline = [0, 0, 0, 0];
+  var mealFixedCal = [];
+  var vars = [];  // free to scale: { mi, ii, grams0, A, perGram }
+  var eggs = [];  // 50 g steps:    { ..., grams: [options] }
+  for (i = 0; i < M; i++) mealFixedCal.push(0);
   allMealData.forEach(function(meal, mi) {
     meal.ingredients.forEach(function(ing, ii) {
-      var cal = ing.calories || 0, carbs = ing.carbs || 0;
-      var pro = ing.protein || 0, fat = ing.fat || 0;
-
-      // canAdjust eligibility (same rules as before)
-      if (ing.isSpice || ing.name === "Soy Sauce" ||
-          (ing.name !== "Egg" && isUnitBased(ing.name)) || cal < 50) {
-        baseline[0] += cal; baseline[1] += carbs;
-        baseline[2] += pro; baseline[3] += fat;
-        mealFixedCal[mi] += cal;
+      var A = [ing.calories || 0, ing.carbs || 0, ing.protein || 0, ing.fat || 0];
+      var fixed = ing.isSpice || ing.name === "Soy Sauce" || (ing.name !== "Egg" && isUnitBased(ing.name)) || A[0] < 50;
+      if (!fixed && ing.name === "Egg") {
+        // An egg that is not the meal's top protein source is a binder (katsu, milanese…): as written.
+        meal.ingredients.forEach(function(other) {
+          if (other.name !== "Egg" && !other.isSpice && (other.protein || 0) > A[2]) fixed = true;
+        });
+      }
+      if (fixed) {
+        for (var f = 0; f < 4; f++) baseline[f] += A[f];
+        mealFixedCal[mi] += A[0];
         return;
       }
-
-      // Egg binder detection: if egg is NOT the top protein source in its meal,
-      // it's a binder (Katsu Curry, Pork Milanese, etc.) and must stay at original grams.
-      var isEgg = ing.name === "Egg";
-      var isBinderEgg = false;
-      if (isEgg) {
-        var isTopPro = true;
-        meal.ingredients.forEach(function(other) {
-          if (other.name !== "Egg" && !other.isSpice && (other.protein || 0) > pro) isTopPro = false;
-        });
-        isBinderEgg = !isTopPro;
-      }
-
       var g0 = ing.grams;
-      // A[k] = macro contribution of this ingredient at scale 1.0
-      // At scale s, contribution = A[k] * s
-      var A = [cal, carbs, pro, fat];
-      var perGram = [cal / g0, carbs / g0, pro / g0, fat / g0];
-
-      vars.push({ mi: mi, ii: ii, grams0: g0, A: A, perGram: perGram,
-                   isEgg: isEgg, isBinderEgg: isBinderEgg });
+      var v = { mi: mi, ii: ii, grams0: g0, A: A, perGram: [A[0] / g0, A[1] / g0, A[2] / g0, A[3] / g0] };
+      // whole grams: the smallest and largest amounts inside 0.5x–3.0x
+      v.gMin = Math.ceil(g0 * C.LO - 1e-9); v.gMax = Math.max(v.gMin, Math.floor(g0 * C.HI + 1e-9));
+      v.lo = v.gMin / g0; v.span = (v.gMax - v.gMin) / g0;
+      if (ing.name === "Egg") {
+        var minG = Math.ceil(g0 * C.LO / 50) * 50, maxG = Math.floor(g0 * C.HI / 50) * 50;
+        if (minG <= 0) minG = 50;
+        v.grams = [];
+        for (var g = minG; g <= maxG; g += 50) v.grams.push(g);
+        if (!v.grams.length) v.grams.push(Math.max(50, Math.round(g0 / 50) * 50));
+        eggs.push(v);
+      } else {
+        vars.push(v);
+      }
     });
   });
-
   var K = vars.length;
-  if (K === 0) return allMealData;
+  var zoneLo = Math.round(100 * (1 - C.ZONE) * 1e6) / 1e6, zoneHi = Math.round(100 * (1 + C.ZONE) * 1e6) / 1e6; // 95 and 105
+  var result = { planShake: false, onTarget: false, reachable: false, proven: true, bestMiss: null };
+  if (K === 0 && eggs.length === 0) return result;
 
-  // Weights: 1/target^2 normalizes errors to percentage scale
-  var w = [];
-  for (var wk = 0; wk < 4; wk++) {
-    w.push(targets[wk] > 0 ? 1.0 / (targets[wk] * targets[wk]) : 0);
-  }
+  var evenShare = (targetCal > 0 ? targetCal : 1) / M;
+  var hasSpread = M >= 2, hasDist = false;
+  var adjustables = []; // per meal: how many items can move (a proportion row needs two)
+  for (i = 0; i < M; i++) adjustables.push(0);
+  vars.forEach(function(v) { adjustables[v.mi]++; });
+  eggs.forEach(function(v) { adjustables[v.mi]++; });
+  for (j = 0; j < M; j++) if (adjustables[j] >= 2) hasDist = true;
 
-  // Compute total macros from baseline + Σ A_i * s_i
-  function computeMacros(scales) {
-    var m = [baseline[0], baseline[1], baseline[2], baseline[3]];
-    for (var i = 0; i < K; i++) {
-      for (var k = 0; k < 4; k++) m[k] += vars[i].A[k] * scales[i];
+  // ----- egg choices: eggs move in 50 g steps, so each combination of steps is its own problem -----
+  function makeChoice(pick) {
+    var base = baseline.slice(), mealBase = mealFixedCal.slice(), eggScale = [];
+    for (var q = 0; q < eggs.length; q++) {
+      var e = eggs[q], g = e.grams[pick[q]];
+      for (var kk = 0; kk < 4; kk++) base[kk] += e.perGram[kk] * g;
+      mealBase[e.mi] += e.perGram[0] * g;
+      eggScale.push(g / e.grams0);
     }
-    return m;
+    return { pick: pick.slice(), base: base, mealBase: mealBase, eggScale: eggScale };
   }
+  var nChoices = 1;
+  eggs.forEach(function(e) { nChoices *= e.grams.length; });
+  var exhaustive = nChoices <= C.MAX_CHOICES; // true for every day with up to three egg dishes
 
-  // Check if all macros are within pct of target
-  function converged(macros, pct) {
-    for (var k = 0; k < 4; k++) {
-      if (targets[k] > 0 && Math.abs(macros[k] - targets[k]) / targets[k] > pct) return false;
+  // ----- one linear programme over the scales (x_i = scale_i − its lowest scale) -----
+  // macro[k]: null, or { c: centre (default the target), band: |miss| <= band, t: |miss| − t <= off }
+  // spread:   null | 'var' | number — meals' calories within (number × an even share) of each other
+  // dist:     null | 'var' | number — within a meal, scales within `number` of each other
+  // w:        objective weights { t, spread, dist }
+  function runLP(ch, shake, macro, spread, dist, w) {
+    var n = K, tI = -1, uI = -1, lI = -1, dI = -1, hiI = [], loI = [];
+    var useT = false;
+    for (k = 0; k < 4; k++) if (macro[k] && macro[k].t && T[k] > 0) useT = true;
+    if (useT) tI = n++;
+    var useSpread = spread !== null && hasSpread;
+    if (useSpread) { uI = n++; lI = n++; }
+    var useDist = dist !== null && hasDist;
+    if (useDist) {
+      for (j = 0; j < M; j++) { if (adjustables[j] >= 2) { hiI[j] = n++; loI[j] = n++; } else { hiI[j] = -1; loI[j] = -1; } }
+      dI = n++;
     }
-    return true;
-  }
-
-  // Weighted sum of squared errors (percentage-normalized)
-  function loss(macros) {
-    var L = 0;
-    for (var k = 0; k < 4; k++) { var d = macros[k] - targets[k]; L += w[k] * d * d; }
-    return L;
-  }
-
-  // Clamp scales to [0.5, 3.0], enforce egg discretization
-  function clamp(scales) {
-    for (var i = 0; i < K; i++) {
-      var v = vars[i];
-      if (v.isBinderEgg) { scales[i] = 1.0; continue; }
-      scales[i] = Math.max(0.5, Math.min(3.0, scales[i]));
-      if (v.isEgg) {
-        var newG = Math.round(v.grams0 * scales[i] / 50) * 50;
-        var minG = Math.ceil(v.grams0 * 0.5 / 50) * 50;
-        var maxG = Math.floor(v.grams0 * 3.0 / 50) * 50;
-        newG = Math.max(minG > 0 ? minG : 50, Math.min(maxG, newG));
-        scales[i] = newG / v.grams0;
+    var A = [], b = [], r;
+    function row() { var a = new Array(n); for (var q = 0; q < n; q++) a[q] = 0; return a; }
+    for (i = 0; i < K; i++) { r = row(); r[i] = 1; A.push(r); b.push(vars[i].span); }
+    for (k = 0; k < 4; k++) {
+      var sp = macro[k];
+      if (!sp || !(T[k] > 0)) continue;
+      var c0 = ch.base[k] + (shake ? SH[k] : 0);
+      for (i = 0; i < K; i++) c0 += vars[i].A[k] * vars[i].lo;
+      var p0 = (c0 - (sp.c == null ? T[k] : sp.c)) / T[k]; // miss at x = 0
+      var r1, r2;
+      if (sp.band != null) {
+        r1 = row(); r2 = row();
+        for (i = 0; i < K; i++) { r1[i] = vars[i].A[k] / T[k]; r2[i] = -r1[i]; }
+        A.push(r1); b.push(sp.band - p0); A.push(r2); b.push(sp.band + p0);
+      }
+      if (sp.t) {
+        r1 = row(); r2 = row();
+        for (i = 0; i < K; i++) { r1[i] = vars[i].A[k] / T[k]; r2[i] = -r1[i]; }
+        r1[tI] = -1; r2[tI] = -1;
+        A.push(r1); b.push((sp.off || 0) - p0); A.push(r2); b.push((sp.off || 0) + p0);
       }
     }
-  }
-
-  // ===== PROJECTED GRADIENT DESCENT SOLVER (sum-of-squares) =====
-  function solve(initScales) {
-    var scales = initScales.slice();
-    clamp(scales);
-
-    for (var iter = 0; iter < 100; iter++) {
-      var macros = computeMacros(scales);
-      if (converged(macros, 0.03)) break;
-
-      // Carb floor (Fix 3): relaxed to 80% when protein is binding constraint
-      var carbFloor = 0.88;
-      if (targets[2] > 0 && macros[2] < targets[2] * 0.92 && macros[1] > targets[1]) {
-        carbFloor = 0.80;
+    if (useSpread) {
+      for (j = 0; j < M; j++) {
+        var m0 = ch.mealBase[j];
+        for (i = 0; i < K; i++) if (vars[i].mi === j) m0 += vars[i].A[0] * vars[i].lo;
+        var s1 = row(), s2 = row();
+        for (i = 0; i < K; i++) if (vars[i].mi === j) { s1[i] = vars[i].A[0] / evenShare; s2[i] = -s1[i]; }
+        s1[uI] = -1; s2[lI] = 1; // meal <= u ; l <= meal
+        A.push(s1); b.push(-m0 / evenShare);
+        A.push(s2); b.push(m0 / evenShare);
       }
-      var carbFloorVal = targets[1] * carbFloor;
-
-      var errors = [0, 0, 0, 0];
-      var wEff = [w[0], w[1], w[2], w[3]];
-      for (var k = 0; k < 4; k++) errors[k] = macros[k] - targets[k];
-      if (macros[1] < carbFloorVal) {
-        errors[1] = macros[1] - carbFloorVal;
-        wEff[1] = w[1] * 4;
+      if (spread !== 'var') { r = row(); r[uI] = 1; r[lI] = -1; A.push(r); b.push(spread); }
+    }
+    if (useDist) {
+      for (i = 0; i < K; i++) {
+        j = vars[i].mi;
+        if (hiI[j] < 0) continue;
+        r = row(); r[i] = 1; r[hiI[j]] = -1; A.push(r); b.push(-vars[i].lo); // scale_i <= hi_j
+        r = row(); r[i] = -1; r[loI[j]] = 1; A.push(r); b.push(vars[i].lo);  // lo_j <= scale_i
       }
-
-      // Gradient: g_i = 2 * Σ_k wEff_k * error_k * A_ki
-      var grad = new Array(K);
-      var gradNormSq = 0;
-      for (var i = 0; i < K; i++) {
-        if (vars[i].isBinderEgg) { grad[i] = 0; continue; }
-        var g = 0;
-        for (var k2 = 0; k2 < 4; k2++) g += wEff[k2] * errors[k2] * vars[i].A[k2];
-        grad[i] = 2 * g;
-        gradNormSq += grad[i] * grad[i];
+      for (i = 0; i < eggs.length; i++) {
+        j = eggs[i].mi;
+        if (hiI[j] < 0) continue;
+        var es = ch.eggScale[i];
+        r = row(); r[hiI[j]] = -1; A.push(r); b.push(-es);
+        r = row(); r[loI[j]] = 1; A.push(r); b.push(es);
       }
-      if (gradNormSq < 1e-15) break;
-
-      // Exact quadratic step: α = ||g||² / (g^T H g)
-      var Ag = [0, 0, 0, 0];
-      for (var k3 = 0; k3 < 4; k3++) {
-        for (var j = 0; j < K; j++) Ag[k3] += grad[j] * vars[j].A[k3];
+      for (j = 0; j < M; j++) {
+        if (hiI[j] < 0) continue;
+        r = row(); r[hiI[j]] = 1; r[loI[j]] = -1; r[dI] = -1; A.push(r); b.push(0);
       }
-      var gHg = 0;
-      for (var k4 = 0; k4 < 4; k4++) gHg += 2 * wEff[k4] * Ag[k4] * Ag[k4];
-      var alpha = gHg > 1e-15 ? gradNormSq / gHg : 0.01;
-      alpha = Math.min(alpha, 2.0);
+      if (dist !== 'var') { r = row(); r[dI] = 1; A.push(r); b.push(dist); }
+    }
+    var c = row();
+    if (useT && w.t) c[tI] = w.t;
+    if (useSpread && w.spread) { c[uI] = w.spread; c[lI] = -w.spread; }
+    if (useDist && w.dist) {
+      c[dI] = w.dist;
+      for (j = 0; j < M; j++) if (hiI[j] >= 0) { c[hiI[j]] += 0.1 * w.dist; c[loI[j]] -= 0.1 * w.dist; }
+    }
+    var sol = lpMin(c, A, b);
+    if (!sol) return null;
+    return { x: sol.x.slice(0, K), obj: sol.obj, t: useT ? sol.x[tI] : 0,
+             spread: useSpread ? sol.x[uI] - sol.x[lI] : 0, dist: useDist ? sol.x[dI] : 0 };
+  }
+  // Ask one question of every egg choice still alive; drop the ones that cannot answer it.
+  function ask(alive, shake, macroOf, spread, dist, w) {
+    var out = [];
+    alive.forEach(function(ch) {
+      var r = runLP(ch, shake, typeof macroOf === 'function' ? macroOf(ch) : macroOf, spread, dist, w);
+      if (!r) return;
+      ch.r = r; ch.x = r.x;
+      out.push(ch);
+    });
+    return out;
+  }
+  function best(alive) {
+    var b = null;
+    alive.forEach(function(ch) { if (!b || ch.r.obj < b.r.obj - 1e-12) b = ch; });
+    return b;
+  }
+  function within(alive, slack) {
+    var b = best(alive);
+    return b ? alive.filter(function(ch) { return ch.r.obj <= b.r.obj + slack; }) : [];
+  }
+  function all4(spec) { return [spec, spec, spec, spec]; }
 
-      for (var i2 = 0; i2 < K; i2++) {
-        if (!vars[i2].isBinderEgg) scales[i2] -= alpha * grad[i2];
+  // Proportions, then accuracy — inside whatever the macro rows and the split allow.
+  function polish(alive, shake, macroOf, spreadBand, finishOf) {
+    var b;
+    if (hasDist && alive.length) {
+      var d = ask(alive, shake, macroOf, spreadBand, 'var', { dist: 1 });
+      if (d.length) {
+        b = best(d);
+        alive = within(d, 0.02);
+        var fin = ask(alive, shake, finishOf, spreadBand, b.r.dist + 0.02, { t: 1 });
+        if (fin.length) alive = fin;
       }
-      clamp(scales);
+    } else if (alive.length) {
+      var fin2 = ask(alive, shake, finishOf, spreadBand, null, { t: 1 });
+      if (fin2.length) alive = fin2;
     }
-    return scales;
+    return best(alive);
   }
 
-  // ===== RUN: solve from current proportions, random restarts if needed =====
-  var rawMacros = computeMacros(new Array(K + 1).join("1").split("").map(Number)); // macros at scale 1.0
-  var init = [];
-  for (var si = 0; si < K; si++) init.push(1.0);
-  var bestScales = solve(init);
-  var bestMacros = computeMacros(bestScales);
-  var bestLoss = loss(bestMacros);
-  var solverConverged = converged(bestMacros, 0.03);
-
-  // Random restarts if not converged within 5%
-  if (!converged(bestMacros, 0.05)) {
-    for (var restart = 0; restart < 5; restart++) {
-      var rand = [];
-      for (var ri = 0; ri < K; ri++) rand.push(0.5 + rng() * 2.5);
-      var tryS = solve(rand);
-      var tryM = computeMacros(tryS);
-      var tryL = loss(tryM);
-      if (tryL < bestLoss) { bestLoss = tryL; bestScales = tryS; bestMacros = tryM; }
-      if (converged(tryM, 0.05)) { solverConverged = true; break; }
+  function onTargetPath(shake, zone, alive) {
+    var spreadBand = null, accBand;
+    if (hasSpread) {
+      // evenness, with a miss beyond ACC counted against it
+      alive = ask(alive, shake, all4({ band: zone, t: true, off: C.ACC }), 'var', C.STRETCH_COST > 0 ? 'var' : null, { spread: 1, t: C.MISS_COST, dist: C.STRETCH_COST });
+      var b = best(alive);
+      if (!b) return null;
+      alive = within(alive, 0.005);
+      spreadBand = Math.max(b.r.spread + 0.005, C.EVEN);
+      accBand = Math.min(zone, C.ACC + b.r.t + 0.001);
+    } else {
+      var t4 = Infinity;
+      alive.forEach(function(ch) { if (ch.t4 < t4) t4 = ch.t4; });
+      accBand = Math.min(zone, Math.max(C.ACC, t4 + 0.001));
+      alive = alive.filter(function(ch) { return ch.t4 <= accBand + 1e-9; });
     }
+    return polish(alive, shake, all4({ band: accBand }), spreadBand, all4({ t: true }));
   }
 
-  // ===== BALANCE PASS: prefer even meal sizes among equally-valid solutions =====
-  // The targets constrain only DAY totals, so solutions are non-unique: a base-balanced
-  // recipe pair can solve to a 3:1 calorie split and still land every macro in zone.
-  // One extra deterministic solve, started from scales that pre-size each meal toward an
-  // even calorie share, usually converges to a nearby balanced solution. Adopt it ONLY
-  // when all 4 macros land in [95%,105%] — balance never trades against macro accuracy,
-  // so day pass rates are structurally unaffected. No rng draws: solve() itself is
-  // deterministic, keeping --seed=N replays intact.
-  var M = allMealData.length;
-  function inZone5(macros) {
-    for (var z5 = 0; z5 < 4; z5++) {
-      if (targets[z5] > 0 && (macros[z5] < targets[z5] * 0.95 || macros[z5] > targets[z5] * 1.05)) return false;
+  // A day that cannot be on target: the closest day, by least squares on the four percentage
+  // misses with calories and protein counted double (OFF_W). Measured on every two-meal day and
+  // 6,000 three-meal days that cannot be on target, that weighting leaves more numbers on target
+  // than equal weights and than the old solver, without the runaway fat a hard "calories and
+  // protein first" rule produces. Solved by accelerated projected gradient; the totals of the
+  // minimum are unique, which amounts produce them is settled by offTargetPath.
+  function closest(ch, shake) {
+    var a = [], p = [], q, it, W = C.OFF_W;
+    for (k = 0; k < 4; k++) {
+      var on = T[k] > 0, rowK = [];
+      var c0 = ch.base[k] + (shake ? SH[k] : 0);
+      for (i = 0; i < K; i++) rowK.push(on ? vars[i].A[k] / T[k] : 0);
+      a.push(rowK); p.push(on ? (c0 - T[k]) / T[k] : 0);
     }
-    return true;
-  }
-  function mealCalSpread(scales) {
-    var mc = mealFixedCal.slice();
-    for (var b = 0; b < K; b++) mc[vars[b].mi] += vars[b].A[0] * scales[b];
-    var mx = -Infinity, mn = Infinity;
-    for (var bm = 0; bm < M; bm++) { if (mc[bm] > mx) mx = mc[bm]; if (mc[bm] < mn) mn = mc[bm]; }
-    return mn > 0 ? mx / mn : Infinity;
-  }
-  if (M >= 2 && targetCal > 0) {
-    var mealAdjCal = [];
-    for (var bm0 = 0; bm0 < M; bm0++) mealAdjCal.push(0);
-    for (var bi0 = 0; bi0 < K; bi0++) mealAdjCal[vars[bi0].mi] += vars[bi0].A[0];
-    var evenShare = targetCal / M;
-    var balInit = [];
-    for (var bi1 = 0; bi1 < K; bi1++) {
-      var bmi = vars[bi1].mi;
-      var f = mealAdjCal[bmi] > 0 ? (evenShare - mealFixedCal[bmi]) / mealAdjCal[bmi] : 1.0;
-      balInit.push(Math.max(0.5, Math.min(3.0, f)));
-    }
-    var balScales = solve(balInit);
-    var balMacros = computeMacros(balScales);
-    if (inZone5(balMacros) &&
-        (!inZone5(bestMacros) || mealCalSpread(balScales) < mealCalSpread(bestScales))) {
-      bestScales = balScales;
-      bestMacros = balMacros;
-      bestLoss = loss(balMacros);
-      solverConverged = converged(balMacros, 0.03);
-    }
-  }
-
-  // ===== DIAGNOSTIC: fires when any macro is outside [95%, 105%] =====
-  // Suppressed during intermediate solver-as-filter attempts (only log final result).
-  var inZone = true;
-  for (var zk = 0; zk < 4; zk++) {
-    if (targets[zk] > 0 && (bestMacros[zk] < targets[zk] * 0.95 || bestMacros[zk] > targets[zk] * 1.05)) {
-      inZone = false; break;
-    }
-  }
-  if (!inZone && !suppressDiag) {
-    var mLabels = ["cal", "carbs", "pro", "fat"];
-    var rawPcts = rawMacros.map(function(v, k) { return Math.round(v / targets[k] * 100); });
-    var finalPcts = bestMacros.map(function(v, k) { return Math.round(v / targets[k] * 100); });
-
-    // Build structured diagnostic
-    var scaleData = [];
-    for (var di = 0; di < K; di++) {
-      var dv = vars[di];
-      var ingName = allMealData[dv.mi].ingredients[dv.ii].name;
-      var s = bestScales[di];
-      var bound = null;
-      if (dv.isBinderEgg) bound = "locked";
-      else if (Math.abs(s - 0.5) < 0.01) bound = "min";
-      else if (Math.abs(s - 3.0) < 0.01) bound = "max";
-      scaleData.push({ name: ingName, scale: round1(s * 100) / 100, from: dv.grams0, to: Math.round(dv.grams0 * s), bound: bound });
-    }
-
-    // Out-of-range analysis
-    var oorData = [];
-    for (var ok = 0; ok < 4; ok++) {
-      if (targets[ok] <= 0) continue;
-      var pct = bestMacros[ok] / targets[ok];
-      if (pct >= 0.95 && pct <= 1.05) continue;
-      var direction = pct < 0.95 ? "low" : "high";
-      var moves = [];
-      for (var oi = 0; oi < K; oi++) {
-        var ov = vars[oi];
-        if (ov.isBinderEgg) continue;
-        var delta = direction === "low" ? 0.1 : -0.1;
-        if (bestScales[oi] + delta < 0.5 || bestScales[oi] + delta > 3.0) continue;
-        var dM = {};
-        for (var om = 0; om < 4; om++) dM[mLabels[om]] = round1(ov.A[om] * delta * 10) / 10;
-        moves.push({ ingredient: allMealData[ov.mi].ingredients[ov.ii].name, delta: delta, impact: dM });
+    function missAt(sc) { var e = p.slice(); for (var kk = 0; kk < 4; kk++) for (var ii = 0; ii < K; ii++) e[kk] += a[kk][ii] * sc[ii]; return e; }
+    function lossOf(e) { return W[0] * e[0] * e[0] + W[1] * e[1] * e[1] + W[2] * e[2] * e[2] + W[3] * e[3] * e[3]; }
+    var s = [];
+    for (i = 0; i < K; i++) s.push(Math.max(vars[i].lo, Math.min(vars[i].lo + vars[i].span, 1)));
+    if (K > 0) {
+      // step 1/L, L = 2 × largest eigenvalue of a·aᵀ (4×4, power iteration)
+      var G = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], v = [1, 1, 1, 1], lam = 0;
+      for (k = 0; k < 4; k++) for (q = 0; q < 4; q++) for (i = 0; i < K; i++) G[k][q] += Math.sqrt(W[k] * W[q]) * a[k][i] * a[q][i];
+      for (it = 0; it < 60; it++) {
+        var nv = [0, 0, 0, 0], norm = 0;
+        for (k = 0; k < 4; k++) { for (q = 0; q < 4; q++) nv[k] += G[k][q] * v[q]; norm += nv[k] * nv[k]; }
+        norm = Math.sqrt(norm);
+        if (!(norm > 0)) break;
+        lam = norm;
+        for (k = 0; k < 4; k++) v[k] = nv[k] / norm;
       }
-      oorData.push({ macro: mLabels[ok], direction: direction, pct: Math.round(pct * 100), moves: moves });
+      var L = 2 * lam * 1.01 + 1e-12, y = s.slice(), tk = 1;
+      for (it = 0; it < 6000; it++) {
+        var e = missAt(y), sNew = [], move = 0, dot = 0;
+        for (i = 0; i < K; i++) {
+          var gr = 0;
+          for (k = 0; k < 4; k++) gr += 2 * W[k] * e[k] * a[k][i];
+          var val = y[i] - gr / L;
+          val = val < vars[i].lo ? vars[i].lo : val > vars[i].lo + vars[i].span ? vars[i].lo + vars[i].span : val;
+          sNew.push(val);
+          dot += (y[i] - val) * (val - s[i]);
+          if (Math.abs(val - s[i]) > move) move = Math.abs(val - s[i]);
+        }
+        if (dot > 0) { tk = 1; y = sNew.slice(); }             // overshoot: restart the momentum
+        else {
+          var tn = (1 + Math.sqrt(1 + 4 * tk * tk)) / 2;
+          for (i = 0; i < K; i++) y[i] = sNew[i] + ((tk - 1) / tn) * (sNew[i] - s[i]);
+          tk = tn;
+        }
+        s = sNew;
+        if (move < 1e-11) break;
+      }
     }
-
-    // Feasibility ranges
-    var fMin = [baseline[0], baseline[1], baseline[2], baseline[3]];
-    var fMax = [baseline[0], baseline[1], baseline[2], baseline[3]];
-    for (var fi = 0; fi < K; fi++) {
-      for (var fk = 0; fk < 4; fk++) { fMin[fk] += vars[fi].A[fk] * 0.5; fMax[fk] += vars[fi].A[fk] * 3.0; }
+    var eFin = missAt(s);
+    ch.x = s.map(function(val, q5) { return val - vars[q5].lo; });
+    ch.loss = lossOf(eFin);
+    ch.m = eFin.map(function(val, kk) { return T[kk] > 0 ? T[kk] * (1 + val) : 0; });
+    ch.r = { obj: ch.loss };
+  }
+  function offTargetPath(shake, alive) {
+    alive.forEach(function(ch) { closest(ch, shake); ch.fitX = ch.x; });
+    var b = best(alive);
+    var out = { loss: b.loss, ch: b };
+    alive = alive.filter(function(ch) { return ch.loss <= b.loss * 1.01 + 1e-12; });
+    // A number the fit left outside the zone stays where it is (to a fifth of a point); a number
+    // it left inside may move, but only inside. Then the same order as on an on-target day:
+    // even split, proportions, accuracy. Rounding to whole grams must not tip a number that was
+    // inside out of the zone: if it does, the same again with less room, last the fit as it is.
+    function specs(free) { return function(ch) { return ch.held.map(function(hd) { return hd || free; }); }; }
+    var rooms = [C.ZONE_SAFE, 0.04, 0.03];
+    for (var ri = 0; ri < rooms.length; ri++) {
+      var room = rooms[ri], spreadBand = null, accBand = room, cand = alive;
+      cand.forEach(function(ch) {
+        ch.x = ch.fitX; ch.r = { obj: ch.loss };
+        ch.held = ch.m.map(function(val, kk) {
+          if (!(T[kk] > 0)) return null;
+          return Math.abs(val - T[kk]) / T[kk] > room ? { c: val, band: 0.002 } : null;
+        });
+      });
+      if (hasSpread) {
+        var sp = ask(cand, shake, specs({ band: room, t: true, off: C.ACC }), 'var', C.STRETCH_COST > 0 ? 'var' : null, { spread: 1, t: C.MISS_COST, dist: C.STRETCH_COST });
+        if (!sp.length) continue;
+        var sb = best(sp);
+        cand = within(sp, 0.005);
+        spreadBand = Math.max(sb.r.spread + 0.005, C.EVEN);
+        accBand = Math.min(room, C.ACC + sb.r.t + 0.001);
+      }
+      var done = polish(cand, shake, specs({ band: accBand }), spreadBand, specs({ t: true }));
+      if (!done) continue;
+      var real = realise(done, shake), kept = true;
+      for (k = 0; k < 4; k++) {
+        if (!(T[k] > 0) || done.held[k]) continue;
+        var pc = real.totals[k] / T[k] * 100;
+        if (pc < zoneLo || pc > zoneHi) kept = false;
+      }
+      if (kept) { out.ch = done; return out; }
     }
+    b.x = b.fitX;
+    return out;
+  }
 
-    // Cross-constraint
-    var ccAdj = [];
-    for (var ci = 0; ci < K; ci++) ccAdj.push({ cal: vars[ci].A[0], pro: vars[ci].A[2], fat: vars[ci].A[3] });
-    ccAdj.sort(function(a, b) { return (b.pro / Math.max(b.cal, 1)) - (a.pro / Math.max(a.cal, 1)); });
-    var ccPro = baseline[2], ccCal = baseline[0], ccFat = baseline[3];
-    for (var cj = 0; cj < ccAdj.length; cj++) {
-      var cc = ccAdj[cj];
-      if (ccPro >= targetProtein) { ccCal += cc.cal * 0.5; ccFat += cc.fat * 0.5; }
-      else if (cc.pro > 0 && cc.pro * 3.0 <= targetProtein - ccPro) { ccCal += cc.cal * 3.0; ccPro += cc.pro * 3.0; ccFat += cc.fat * 3.0; }
-      else if (cc.pro > 0) { var sc = Math.max(0.5, Math.min(3.0, (targetProtein - ccPro) / cc.pro)); ccCal += cc.cal * sc; ccPro += cc.pro * sc; ccFat += cc.fat * sc; }
-      else { ccCal += cc.cal * 0.5; ccFat += cc.fat * 0.5; }
+  // Turn a choice into grams and totals exactly as they will be written.
+  function realise(ch, shake) {
+    var grams = [], eggGrams = [], tot = baseline.slice(), mealCal = mealFixedCal.slice();
+    for (i = 0; i < K; i++) {
+      var g = Math.round(vars[i].grams0 * (vars[i].lo + ch.x[i]));
+      g = g < vars[i].gMin ? vars[i].gMin : g > vars[i].gMax ? vars[i].gMax : g;
+      grams.push(g);
+      for (k = 0; k < 4; k++) tot[k] += round1(vars[i].perGram[k] * g);
+      mealCal[vars[i].mi] += round1(vars[i].perGram[0] * g);
     }
+    for (i = 0; i < eggs.length; i++) {
+      var eg = eggs[i].grams[ch.pick[i]];
+      eggGrams.push(eg);
+      for (k = 0; k < 4; k++) tot[k] += round1(eggs[i].perGram[k] * eg);
+      mealCal[eggs[i].mi] += round1(eggs[i].perGram[0] * eg);
+    }
+    if (shake) for (k = 0; k < 4; k++) tot[k] += SH[k];
+    // On target is judged exactly as the app judges the stored day: totals to one decimal, each
+    // as a percentage of its target, none below 95 or above 105.
+    var inZone = true, miss = 0;
+    for (k = 0; k < 4; k++) {
+      tot[k] = round1(tot[k]);
+      if (!(T[k] > 0)) continue;
+      var pc = tot[k] / T[k] * 100;
+      if (Math.abs(pc - 100) > miss) miss = Math.abs(pc - 100);
+      if (pc < zoneLo || pc > zoneHi) inZone = false;
+    }
+    miss /= 100;
+    return { grams: grams, eggGrams: eggGrams, totals: tot, mealCal: mealCal, inZone: inZone, miss: miss };
+  }
 
-    var diagEntry = {
+  // Whole-gram repair for a day that rounding tipped out of the zone: move one ingredient by a
+  // gram, or two ingredients by a gram each, for as long as that shrinks the worst miss.
+  function nudge(real, ch, shake) {
+    var grams = real.grams.slice(), q;
+    var fixedTot = baseline.slice();
+    for (q = 0; q < eggs.length; q++) for (k = 0; k < 4; k++) fixedTot[k] += round1(eggs[q].perGram[k] * real.eggGrams[q]);
+    if (shake) for (k = 0; k < 4; k++) fixedTot[k] += SH[k];
+    function missNow() {
+      var mx = 0;
+      for (k = 0; k < 4; k++) {
+        if (!(T[k] > 0)) continue;
+        var tot = fixedTot[k];
+        for (q = 0; q < K; q++) tot += round1(vars[q].perGram[k] * grams[q]);
+        var dv = Math.abs(round1(tot) / T[k] * 100 - 100) / 100;
+        if (dv > mx) mx = dv;
+      }
+      return mx;
+    }
+    function ok(idx) { return grams[idx] >= vars[idx].gMin && grams[idx] <= vars[idx].gMax; }
+    var cur = missNow();
+    for (var pass = 0; pass < 80 && cur > C.ZONE - 0.0005; pass++) {
+      var bI = -1, bD = 0, bJ = -1, bE = 0, bM = cur, mm, d, e2, i2;
+      for (i = 0; i < K; i++) for (d = -1; d <= 1; d += 2) {
+        grams[i] += d;
+        if (ok(i)) { mm = missNow(); if (mm < bM - 1e-12) { bM = mm; bI = i; bD = d; bJ = -1; } }
+        grams[i] -= d;
+      }
+      if (bI < 0) {
+        for (i = 0; i < K; i++) for (d = -1; d <= 1; d += 2) {
+          grams[i] += d;
+          if (ok(i)) for (i2 = i + 1; i2 < K; i2++) for (e2 = -1; e2 <= 1; e2 += 2) {
+            grams[i2] += e2;
+            if (ok(i2)) { mm = missNow(); if (mm < bM - 1e-12) { bM = mm; bI = i; bD = d; bJ = i2; bE = e2; } }
+            grams[i2] -= e2;
+          }
+          grams[i] -= d;
+        }
+      }
+      if (bI < 0) break;
+      grams[bI] += bD;
+      if (bJ >= 0) grams[bJ] += bE;
+      cur = bM;
+    }
+    if (cur > C.ZONE + 1e-9 && K <= 12) {
+      // last resort: every round-up / round-down combination of the exact amounts
+      var exact = [], keepG = grams.slice(), bestG = null, bestMiss = cur, combo, total = 1 << K;
+      for (q = 0; q < K; q++) exact.push(vars[q].grams0 * (vars[q].lo + ch.x[q]));
+      for (combo = 0; combo < total; combo++) {
+        var valid = true;
+        for (q = 0; q < K; q++) {
+          grams[q] = (combo >> q) & 1 ? Math.ceil(exact[q]) : Math.floor(exact[q]);
+          if (!ok(q)) { valid = false; break; }
+        }
+        if (!valid) continue;
+        var cm = missNow();
+        if (cm < bestMiss - 1e-12) { bestMiss = cm; bestG = grams.slice(); }
+      }
+      grams = bestG || keepG;
+    }
+    var keep = ch.x;
+    ch.x = grams.map(function(g, qi) { return g / vars[qi].grams0 - vars[qi].lo; });
+    var out = realise(ch, shake);
+    ch.x = keep;
+    return out;
+  }
+
+  // A day that cannot be on target, once it is in whole grams: if moving one ingredient by up to
+  // three grams puts one more number on target without pushing another out (and without making
+  // the day measurably less close), take it. A number at 94.98% reads as a miss; a gram fixes it.
+  function settle(real, ch, shake) {
+    var grams = real.grams.slice(), fixedTot = baseline.slice(), q, pass, d;
+    for (q = 0; q < eggs.length; q++) for (k = 0; k < 4; k++) fixedTot[k] += round1(eggs[q].perGram[k] * real.eggGrams[q]);
+    if (shake) for (k = 0; k < 4; k++) fixedTot[k] += SH[k];
+    function look() {
+      var on = [], count = 0, loss = 0;
+      for (var kk = 0; kk < 4; kk++) {
+        if (!(T[kk] > 0)) { on.push(true); continue; }
+        var tot = fixedTot[kk];
+        for (var qq = 0; qq < K; qq++) tot += round1(vars[qq].perGram[kk] * grams[qq]);
+        var pc = round1(tot) / T[kk] * 100;
+        on.push(pc >= zoneLo && pc <= zoneHi);
+        if (on[kk]) count++;
+        loss += C.OFF_W[kk] * (pc / 100 - 1) * (pc / 100 - 1);
+      }
+      return { on: on, count: count, loss: loss };
+    }
+    var cur = look(), changed = false;
+    for (pass = 0; pass < 4; pass++) {
+      var move = null;
+      for (i = 0; i < K; i++) for (d = -3; d <= 3; d++) {
+        if (!d || grams[i] + d < vars[i].gMin || grams[i] + d > vars[i].gMax) continue;
+        grams[i] += d;
+        var st = look(), lost = false;
+        for (k = 0; k < 4; k++) if (cur.on[k] && !st.on[k]) lost = true;
+        if (!lost && st.count > cur.count && st.loss <= cur.loss * 1.03 + 1e-6 &&
+            (!move || st.count > move.st.count || (st.count === move.st.count && st.loss < move.st.loss))) move = { i: i, d: d, st: st };
+        grams[i] -= d;
+      }
+      if (!move) break;
+      grams[move.i] += move.d;
+      cur = move.st;
+      changed = true;
+    }
+    if (!changed) return real;
+    var keep = ch.x;
+    ch.x = grams.map(function(g, qi) { return g / vars[qi].grams0 - vars[qi].lo; });
+    var out = realise(ch, shake);
+    ch.x = keep;
+    return out;
+  }
+
+  // The closest the four numbers can get together (the smallest possible worst miss), per egg choice.
+  function centre(ch, shake) {
+    var r = runLP(ch, shake, all4({ t: true }), null, null, { t: 1 });
+    ch.t4 = r ? r.t : Infinity;
+    if (r) { ch.r = r; ch.x = r.x; }
+    return ch;
+  }
+  function pool(shake) {
+    var list = [], idx = eggs.map(function() { return 0; }), q;
+    if (exhaustive) {
+      for (;;) {
+        list.push(centre(makeChoice(idx), shake));
+        q = eggs.length - 1;
+        while (q >= 0 && ++idx[q] >= eggs[q].grams.length) { idx[q] = 0; q--; }
+        if (q < 0) break;
+      }
+      return list;
+    }
+    // Four or more egg dishes in one day: too many combinations to try them all. Start from the
+    // recipe amounts, change one egg at a time for as long as the day gets closer, and keep every
+    // combination visited.
+    var seen = {};
+    function visit(pick) {
+      var key = pick.join(",");
+      if (!seen[key]) { seen[key] = centre(makeChoice(pick), shake); list.push(seen[key]); }
+      return seen[key];
+    }
+    var cur = visit(eggs.map(function(e) {
+      var near = 0;
+      e.grams.forEach(function(g, gi) { if (Math.abs(g - e.grams0) < Math.abs(e.grams[near] - e.grams0)) near = gi; });
+      return near;
+    }));
+    for (var sweep = 0; sweep < 3; sweep++) {
+      var moved = false;
+      for (q = 0; q < eggs.length; q++) {
+        for (var o = 0; o < eggs[q].grams.length; o++) {
+          var pick = cur.pick.slice();
+          pick[q] = o;
+          var cand = visit(pick);
+          if (cand.t4 < cur.t4 - 1e-9) { cur = cand; moved = true; }
+        }
+      }
+      if (!moved) break;
+    }
+    return list;
+  }
+  // With the eggs free to take any amount between their smallest and largest step: the smallest
+  // possible worst miss. If even that is outside the zone, no combination of steps can be on
+  // target — the proof for a day with too many egg combinations to try one by one.
+  function relaxedMiss(shake) {
+    var K0 = K;
+    eggs.forEach(function(e) {
+      vars.push({ mi: e.mi, ii: e.ii, grams0: e.grams0, A: e.A, perGram: e.perGram,
+                  lo: e.grams[0] / e.grams0, span: (e.grams[e.grams.length - 1] - e.grams[0]) / e.grams0 });
+    });
+    K = vars.length;
+    var r = runLP({ base: baseline, mealBase: mealFixedCal, eggScale: [] }, shake, all4({ t: true }), null, null, { t: 1 });
+    vars.length = K0; K = K0;
+    return r ? r.t : 0;
+  }
+
+  function attempt(shake) {
+    var all = pool(shake).filter(function(ch) { return ch.x; });
+    var t4 = Infinity;
+    all.forEach(function(ch) { if (ch.t4 < t4) t4 = ch.t4; });
+    var out = { shake: shake, t4: t4, reachable: t4 <= C.ZONE + 1e-9 };
+    if (out.reachable) {
+      // Aim inside the zone when there is room, so rounding to whole grams cannot tip the day
+      // out; if it still does, aim tighter.
+      var zones = [];
+      [C.ZONE_SAFE, 0.04, 0.032, 0.024].forEach(function(z) { if (t4 <= z) zones.push(z); });
+      zones.push(C.ZONE);
+      for (var zi = 0; zi < zones.length; zi++) {
+        var z = zones[zi];
+        var ch = onTargetPath(shake, z, all.filter(function(q) { return q.t4 <= z + 1e-9; }));
+        if (!ch) continue;
+        var real = realise(ch, shake);
+        if (!real.inZone) real = nudge(real, ch, shake); // tipped out by rounding: repair in whole grams
+        if (!out.real || (real.inZone && !out.real.inZone)) out.real = real;
+        if (real.inZone) break;
+      }
+      if (out.real && out.real.inZone) return out;
+      // Still tipped out by rounding: take the most central amounts there are and nudge whole grams.
+      var mid = null;
+      all.forEach(function(q) { if (!mid || q.t4 < mid.t4) mid = q; });
+      var asked = runLP(mid, shake, all4({ t: true }), null, null, { t: 1 });
+      if (asked) {
+        mid.x = asked.x;
+        var fixed = nudge(realise(mid, shake), mid, shake);
+        if (fixed.inZone || !out.real || fixed.miss < out.real.miss) out.real = fixed;
+        if (out.real.inZone) return out;
+      }
+    }
+    var off = offTargetPath(shake, all);
+    out.loss = off.loss;
+    var offReal = settle(realise(off.ch, shake), off.ch, shake);
+    if (!out.real || offReal.miss < out.real.miss) out.real = offReal;
+    return out;
+  }
+
+  // ----- decide -----
+  // No shake if the meals can be on target alone. Else a shake if it puts the day on target. Else
+  // (the day cannot be on target) a shake only when protein is below the zone without one and
+  // the day ends up closer with it — the amounts are then solved WITH the shake, not around it.
+  var canShake = targetCal > SH[0] && targetCarbs > SH[1] && targetProtein > SH[2] && targetFat > SH[3];
+  var chosen, modes;
+  if (opts.shake === true) { chosen = attempt(true); modes = [true]; }
+  else {
+    chosen = attempt(false); modes = [false];
+    if (opts.shake === 'auto' && canShake && !chosen.real.inZone) {
+      var withShake = attempt(true);
+      modes.push(true);
+      if (chosen.reachable) withShake.reachable = true; // "can these meals be on target" covers both
+      if (withShake.real.inZone) chosen = withShake;
+      else if (withShake.reachable && !chosen.reachable && withShake.real.miss < chosen.real.miss) chosen = withShake; // on target but for a gram of rounding
+      else if (chosen.loss != null && withShake.loss != null && withShake.loss < chosen.loss - 1e-9 &&
+               chosen.real.totals[2] < targetProtein * (1 - C.ZONE)) chosen = withShake;
+      else if (withShake.reachable) chosen.reachable = true;
+    }
+  }
+  var real = chosen.real;
+  result.planShake = !!chosen.shake;
+  result.onTarget = real.inZone;
+  result.reachable = chosen.reachable;
+  // `proven`: when reachable is false, is that a proof? Always, unless the day has more egg
+  // combinations than were tried — then only if the relaxed day cannot be on target either.
+  result.proven = exhaustive || chosen.reachable ||
+    modes.every(function(sh) { return relaxedMiss(sh) > C.ZONE + 1e-9; });
+  result.bestMiss = chosen.t4;
+  result.totals = real.totals;
+  result.mealCal = real.mealCal;
+
+  // ----- write the amounts back -----
+  function write(v, newG) {
+    var ing = allMealData[v.mi].ingredients[v.ii];
+    if (newG !== v.grams0) ing.adjustment = "adjusted from " + v.grams0 + "g to " + newG + "g for macro balance";
+    ing.grams = newG;
+    for (var mk = 0; mk < 4; mk++) ing[macroKeys[mk]] = round1(v.perGram[mk] * newG);
+  }
+  for (i = 0; i < K; i++) write(vars[i], real.grams[i]);
+  for (i = 0; i < eggs.length; i++) write(eggs[i], real.eggGrams[i]);
+
+  // ----- off target: record why (read by the harness and the old app's debug panel) -----
+  if (!real.inZone && !opts.suppressDiag) {
+    var raw = baseline.slice(), fMin = baseline.slice(), fMax = baseline.slice(), q4;
+    vars.forEach(function(v) { for (q4 = 0; q4 < 4; q4++) { raw[q4] += v.A[q4]; fMin[q4] += v.perGram[q4] * v.gMin; fMax[q4] += v.perGram[q4] * v.gMax; } });
+    eggs.forEach(function(v) { for (q4 = 0; q4 < 4; q4++) { raw[q4] += v.A[q4]; fMin[q4] += v.perGram[q4] * v.grams[0]; fMax[q4] += v.perGram[q4] * v.grams[v.grams.length - 1]; } });
+    var labels = ["cal", "carbs", "pro", "fat"];
+    var named = function(arr, fn) { var o = {}; labels.forEach(function(l, qi) { o[l] = fn(arr[qi], qi); }); return o; };
+    var rnd = function(val) { return Math.round(val); };
+    var pctOf = function(val, qi) { return T[qi] > 0 ? Math.round(val / T[qi] * 100) : 0; };
+    var entry = {
       recipes: allMealData.map(function(md) { return md.recipe.name; }),
       targets: { cal: targetCal, carbs: targetCarbs, pro: targetProtein, fat: targetFat },
-      rawMacros: { cal: Math.round(rawMacros[0]), carbs: Math.round(rawMacros[1]), pro: Math.round(rawMacros[2]), fat: Math.round(rawMacros[3]) },
-      rawPcts: { cal: rawPcts[0], carbs: rawPcts[1], pro: rawPcts[2], fat: rawPcts[3] },
-      finalMacros: { cal: Math.round(bestMacros[0]), carbs: Math.round(bestMacros[1]), pro: Math.round(bestMacros[2]), fat: Math.round(bestMacros[3]) },
-      finalPcts: { cal: finalPcts[0], carbs: finalPcts[1], pro: finalPcts[2], fat: finalPcts[3] },
-      objective: round1(bestLoss * 1000000) / 1000000,
-      converged: solverConverged,
-      scales: scaleData,
-      outOfRange: oorData,
-      feasibilityRanges: {
-        cal: { min: Math.round(fMin[0]), max: Math.round(fMax[0]) },
-        carbs: { min: Math.round(fMin[1]), max: Math.round(fMax[1]) },
-        pro: { min: Math.round(fMin[2]), max: Math.round(fMax[2]) },
-        fat: { min: Math.round(fMin[3]), max: Math.round(fMax[3]) }
-      },
-      crossConstraint: { minCalForProtein: Math.round(ccCal), minFatForProtein: Math.round(ccFat) }
+      rawMacros: named(raw, rnd), rawPcts: named(raw, pctOf),
+      finalMacros: named(real.totals, rnd), finalPcts: named(real.totals, pctOf),
+      reachable: !!chosen.reachable,                        // false = no amounts put these meals on target…
+      proven: !!result.proven,                              // …and that is a proof, not a search that came up empty
+      closestWorstMiss: Math.round(chosen.t4 * 1000) / 10,  // the smallest possible worst miss, in %
+      shake: !!chosen.shake,
+      scales: vars.map(function(v, qi) {
+        var sc = real.grams[qi] / v.grams0;
+        return { name: allMealData[v.mi].ingredients[v.ii].name, scale: Math.round(sc * 100) / 100, from: v.grams0, to: real.grams[qi],
+                 bound: real.grams[qi] <= v.gMin ? "min" : real.grams[qi] >= v.gMax ? "max" : null };
+      }),
+      feasibilityRanges: named(fMin, function(val, qi) { return { min: Math.round(val), max: Math.round(fMax[qi]) }; })
     };
-    state.solverDiagnostics.push(diagEntry);
-
-    // Console log (abbreviated)
-    console.warn("[Solver Diag] FAILED: " + diagEntry.recipes.join(" + ") +
-      " | raw: " + rawPcts.join("/") + "% | final: " + finalPcts.join("/") + "%" +
-      " | converged: " + solverConverged +
-      " | bounds: " + scaleData.filter(function(s) { return s.bound; }).map(function(s) { return s.name + "=" + s.bound; }).join(","));
+    state.solverDiagnostics.push(entry);
+    console.warn("[Solver] off target: " + entry.recipes.join(" + ") + " | closest possible worst miss " + entry.closestWorstMiss +
+      "% | final " + labels.map(function(l) { return entry.finalPcts[l]; }).join("/") + "%" + (entry.shake ? " with shake" : ""));
   }
+  return result;
+}
 
-  // ===== APPLY: write solved scales back to ingredient objects =====
-  for (var ai = 0; ai < K; ai++) {
-    var v = vars[ai];
-    var ing = allMealData[v.mi].ingredients[v.ii];
-    var newG = Math.round(v.grams0 * bestScales[ai]);
-    if (v.isEgg) {
-      newG = Math.round(newG / 50) * 50;
-      if (newG <= 0) newG = 50;
-    }
-    if (newG !== v.grams0) {
-      ing.adjustment = "adjusted from " + v.grams0 + "g to " + newG + "g for macro balance";
-    }
-    ing.grams = newG;
-    for (var mk = 0; mk < 4; mk++) {
-      ing[macroKeys[mk]] = round1(v.perGram[mk] * newG);
-    }
-  }
-
+// Shakeless solve; the amounts are written into allMealData (the signature every caller knows).
+function adjustDayMeals(allMealData, targetCal, targetCarbs, targetProtein, targetFat, suppressDiag) {
+  solveDay(allMealData, targetCal, targetCarbs, targetProtein, targetFat, { shake: false, suppressDiag: suppressDiag });
   return allMealData;
 }
 
-// ===== PROTEIN SHAKE (single definition) =====
-// One scoop, max one per day. Used by the post-solve safety net, the shake-aware planner
-// below, and index.html's manual-edit paths.
-var PROTEIN_SHAKE = { scoops: 1, protein: 25, carbs: 3, fat: 1, calories: 120 };
-
-// ===== SHAKE-AWARE DAY SOLVE (used by index.html's manual-edit paths) =====
-// Solves a FIXED set of meals (no combo choice exists on swap/remove/group re-solve).
-// Order of preference, so shakes stay rare:
-//   1. shakeless solve that lands all 4 macros in [95%,105%]  -> planShake: false
-//   2. solve against targets minus one shake whose day PLUS the shake lands in zone
-//      -> planShake: true (caller must add the shake to the day)
-//   3. neither reaches the zone: keep the shakeless solve, re-run unsuppressed so the
-//      failure diagnostic is logged (mirrors generatePlan's diagnostic re-run)
-// Input mealData is never mutated; read results from the returned mealData clone.
+// Manual edits (swap / add / remove) solve a FIXED set of meals and let the solver decide the
+// shake: none if the meals can be on target alone, one if that is what puts the day on target.
+// Input mealData is never mutated; read the result from the returned clone. `reachable` false
+// means it is proven that no amounts put these meals on target.
 function solveDayShakeAware(mealData, tCal, tCarbs, tPro, tFat) {
-  function clone(src) {
-    return src.map(function(md) {
-      return { recipe: md.recipe, ingredients: md.ingredients.map(function(i) { return Object.assign({}, i); }) };
-    });
-  }
-  function totalsOf(md) {
-    var t = { calories: 0, carbs: 0, protein: 0, fat: 0 };
-    md.forEach(function(m) {
-      m.ingredients.forEach(function(i) {
-        if (i.isSpice) return;
-        t.calories += i.calories; t.carbs += i.carbs; t.protein += i.protein; t.fat += i.fat;
-      });
-    });
-    return t;
-  }
-  function inZone(t) {
-    var targets = [tCal, tCarbs, tPro, tFat];
-    var vals = [t.calories, t.carbs, t.protein, t.fat];
-    for (var k = 0; k < 4; k++) {
-      if (targets[k] > 0 && (vals[k] < targets[k] * 0.95 || vals[k] > targets[k] * 1.05)) return false;
-    }
-    return true;
-  }
-
-  var A = clone(mealData);
-  adjustDayMeals(A, tCal, tCarbs, tPro, tFat, true);
-  if (inZone(totalsOf(A))) return { mealData: A, planShake: false };
-
-  var S = PROTEIN_SHAKE;
-  if (tCal > S.calories && tCarbs > S.carbs && tPro > S.protein && tFat > S.fat) {
-    var B = clone(mealData);
-    adjustDayMeals(B, tCal - S.calories, tCarbs - S.carbs, tPro - S.protein, tFat - S.fat, true);
-    var tB = totalsOf(B);
-    var withShake = { calories: tB.calories + S.calories, carbs: tB.carbs + S.carbs,
-                      protein: tB.protein + S.protein, fat: tB.fat + S.fat };
-    if (inZone(withShake)) return { mealData: B, planShake: true };
-  }
-
-  var C = clone(mealData);
-  adjustDayMeals(C, tCal, tCarbs, tPro, tFat, false);
-  return { mealData: C, planShake: false };
+  var copy = mealData.map(function(md) {
+    return { recipe: md.recipe, ingredients: md.ingredients.map(function(i) { return Object.assign({}, i); }) };
+  });
+  var res = solveDay(copy, tCal, tCarbs, tPro, tFat, { shake: 'auto' });
+  return { mealData: copy, planShake: res.planShake, onTarget: res.onTarget, reachable: res.reachable, bestMiss: res.bestMiss };
 }
 
 // Picks the variant whose macros best fit the remaining budget. Pure — closes over nothing — and
@@ -924,21 +1299,18 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
     var MAX_SOLVE_ATTEMPTS = Math.min(10, scored.length);
     var bestSolveResult = null; // {allMealData, dayTotals, dayMeals, dayPicks, maxDev}
 
-    // shakePlan: solve the meals against targets minus one protein shake, then count the
-    // shake into the day totals before the zone check. The result carries planShake so the
-    // downstream shake block adds the shake object without double-counting the macros.
-    function trySolveCombo(picks, suppress, shakePlan) {
+    // shakeOpt: false = the meals alone, true = one protein shake is part of the day, 'auto' =
+    // the solver decides (see solveDay). The shake's macros are counted into the day totals here,
+    // so the shake block further down only attaches the object.
+    function trySolveCombo(picks, suppress, shakeOpt) {
       var S = PROTEIN_SHAKE;
-      var solveTargets = shakePlan
-        ? [targetCal - S.calories, targetCarbs - S.carbs, targetProtein - S.protein, targetFat - S.fat]
-        : [targetCal, targetCarbs, targetProtein, targetFat];
       var mealData = picks.map(function(recipe) {
         var srcIngs = (recipe.selectedVariant ? recipe.selectedVariant.ingredients : recipe.ingredients);
         var ings = srcIngs.map(function(ing) { return Object.assign({}, ing, { adjustment: null }); });
         applyIngredientOverrides(ings, overrides);
         return { recipe: recipe, ingredients: ings };
       });
-      adjustDayMeals(mealData, solveTargets[0], solveTargets[1], solveTargets[2], solveTargets[3], suppress);
+      var solved = solveDay(mealData, targetCal, targetCarbs, targetProtein, targetFat, { shake: shakeOpt, suppressDiag: suppress });
       var dt = { calories:0, carbs:0, protein:0, fat:0 };
       var dm = [];
       mealData.forEach(function(md) {
@@ -946,10 +1318,11 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
         dt.calories += mt.calories; dt.carbs += mt.carbs; dt.protein += mt.protein; dt.fat += mt.fat;
         dm.push({ originalName: md.recipe.name, name: md.recipe.name, cuisine: md.recipe.cuisine, isBreakfast: md.recipe.tags.indexOf("breakfast") !== -1, ingredients: md.ingredients, totalMacros: mt, variantLabel: (md.recipe.selectedVariant ? md.recipe.selectedVariant.label : null) });
       });
-      if (shakePlan) {
+      if (solved.planShake) {
         dt.calories += S.calories; dt.carbs += S.carbs; dt.protein += S.protein; dt.fat += S.fat;
       }
-      // Check if all macros are in [95%, 105%]
+      // Worst miss of the four, for ranking the days that are not on target (on target itself is
+      // the solver's verdict, the same test the app applies to the stored day).
       var maxDev = 0;
       var targets4 = [targetCal, targetCarbs, targetProtein, targetFat];
       var vals4 = [dt.calories, dt.carbs, dt.protein, dt.fat];
@@ -966,18 +1339,18 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
         if (mm.totalMacros.calories < mnC) mnC = mm.totalMacros.calories;
       });
       var calSpread = (dm.length >= 2 && mnC > 0) ? mxC / mnC : 1;
-      return { allMealData: mealData, dayTotals: dt, dayMeals: dm, dayPicks: picks, maxDev: maxDev, inZone: maxDev <= 0.05, calSpread: calSpread, planShake: !!shakePlan };
+      return { allMealData: mealData, dayTotals: dt, dayMeals: dm, dayPicks: picks, maxDev: maxDev, inZone: !!solved.onTarget, calSpread: calSpread, planShake: !!solved.planShake };
     }
 
-    // Balance-aware acceptance: an in-zone solve with an even meal split (spread <= 1.6)
-    // is accepted immediately, as before. An in-zone solve that is lopsided keeps its
-    // place as the best-so-far but lets the remaining top combos try to beat it on
-    // balance. Out-of-zone fallback semantics (lowest maxDev) are unchanged, so a day
-    // that solved before still solves — only the choice among valid days shifts.
-    var BALANCED_SPREAD = 1.35;
+    // Balance-aware acceptance. The solver now returns each combo's most even on-target split,
+    // so "even" can be asked for properly: the first on-target combo whose meals are within
+    // BALANCED_SPREAD of each other is accepted; a combo that can only be on target lopsided
+    // keeps its place as best-so-far while the remaining top combos try to beat it on balance.
+    // Off-target fallback semantics (lowest worst miss) are unchanged.
+    var BALANCED_SPREAD = 1.10;
     var bestInZoneResult = null; // among shakeless in-zone solves: lowest meal-calorie spread
     var bestShakeResult = null;  // among in-zone-only-with-a-planned-shake solves: lowest spread
-    // Shake planning needs every shifted target to stay positive.
+    // Shake planning needs every target to be larger than the shake itself.
     var SH = PROTEIN_SHAKE;
     var canPlanShake = targetCal > SH.calories && targetCarbs > SH.carbs &&
                        targetProtein > SH.protein && targetFat > SH.fat;
@@ -989,11 +1362,11 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
       if (solveResult.inZone && (!bestInZoneResult || solveResult.calSpread < bestInZoneResult.calSpread)) {
         bestInZoneResult = solveResult;
       }
-      if (solveResult.inZone && solveResult.calSpread <= BALANCED_SPREAD) break; // solved cleanly AND balanced, accept
-      // Shake-aware rescue: re-solve this combo against targets minus one shake, but only
-      // while NO shakeless in-zone solve exists — a shakeless solution always outranks a
-      // planned shake, so shakes stay rare. Never an early break: a later combo still
-      // deserves its chance to solve shakeless.
+      if (solveResult.inZone && solveResult.calSpread <= BALANCED_SPREAD) break; // on target AND even, accept
+      // Shake-aware rescue: solve this combo with one shake in the day, but only while NO
+      // shakeless on-target solve exists — a shakeless day always outranks a planned shake, so
+      // shakes stay rare. Never an early break: a later combo still deserves its chance to
+      // solve shakeless.
       if (!solveResult.inZone && !bestInZoneResult && canPlanShake) {
         var shakeResult = trySolveCombo(scored[attempt].combo, true, true);
         if (shakeResult.inZone && (!bestShakeResult || shakeResult.calSpread < bestShakeResult.calSpread)) {
@@ -1002,11 +1375,12 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
       }
     }
     if (bestInZoneResult) bestSolveResult = bestInZoneResult;
-    else if (bestShakeResult) bestSolveResult = bestShakeResult; // in zone WITH its shake beats an out-of-zone day
+    else if (bestShakeResult) bestSolveResult = bestShakeResult; // on target WITH its shake beats an off-target day
 
-    // If the best result is out of zone, re-run it without suppression to log diagnostics
+    // Nothing reached the zone: solve the least-bad combo once more, unsuppressed so the reason
+    // is logged, and let the solver decide the shake together with the amounts.
     if (!bestSolveResult.inZone) {
-      bestSolveResult = trySolveCombo(bestSolveResult.dayPicks, false, bestSolveResult.planShake);
+      bestSolveResult = trySolveCombo(bestSolveResult.dayPicks, false, canPlanShake ? 'auto' : false);
     }
 
     var dayPicks = bestSolveResult.dayPicks;
@@ -1028,23 +1402,9 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
     // calculations, grocery list aggregation, or any other logic — purely cosmetic ordering.
     dayMeals.sort(function(a, b) { return (b.isBreakfast ? 1 : 0) - (a.isBreakfast ? 1 : 0); });
 
-    // Protein Shake — two ways a day gets one, max one per day, never a meal card:
-    // 1. PLANNED (shake-aware solve): the meals were solved against targets minus the shake
-    //    and dayTotals already include it — just attach the object, don't re-add macros.
-    // 2. SAFETY NET (legacy): protein still >10% below target after a shakeless solve.
-    var proteinShake = null;
-    if (bestSolveResult.planShake) {
-      proteinShake = Object.assign({}, PROTEIN_SHAKE);
-    } else {
-      var proteinDeficit = targetProtein - dayTotals.protein;
-      if (proteinDeficit > targetProtein * 0.10) {
-        proteinShake = Object.assign({}, PROTEIN_SHAKE);
-        dayTotals.calories += PROTEIN_SHAKE.calories;
-        dayTotals.carbs += PROTEIN_SHAKE.carbs;
-        dayTotals.protein += PROTEIN_SHAKE.protein;
-        dayTotals.fat += PROTEIN_SHAKE.fat;
-      }
-    }
+    // Protein shake — max one per day, never a meal card. The solver decided it together with
+    // the amounts, and dayTotals already include it: just attach the object.
+    var proteinShake = bestSolveResult.planShake ? Object.assign({}, PROTEIN_SHAKE) : null;
 
     var totalsObj = { calories: round1(dayTotals.calories), carbs: round1(dayTotals.carbs), protein: round1(dayTotals.protein), fat: round1(dayTotals.fat) };
 
@@ -1070,6 +1430,9 @@ if (typeof module !== 'undefined' && module.exports) {
     _enrichFromRegistry,
     applyIngredientOverrides,
     adjustDayMeals,
+    solveDay,
+    lpMin,
+    DAY_SOLVE,
     generatePlan,
     selectVariant,
     solveDayShakeAware,

@@ -120,9 +120,12 @@ export function usePlanActionsFor() {
         ? { ...w, days, eaten: ops.dropDayKeys(w.eaten, [m.di]), servings: ops.dropDayKeys(w.servings, [m.di]), tags: ops.dropDayKeys(w.tags, [m.di]) }
         : { ...w, days };
     });
-    const warnZone = (zone, context) => {
+    // `possible` false = proven: no amounts put these meals on target, so say that instead of
+    // leaving the user to wonder whether a better split exists.
+    const warnZone = (zone, context, possible = true) => {
       if (zone.ok) return;
-      toast(`${context} the day is off target — ${ops.zoneText(zone)}. Try another swap or regenerate it.`, { kind: 'warn' });
+      if (!possible) toast(`These meals can't hit your targets together — this is as close as they get: ${ops.zoneText(zone)}. Swap one of them or regenerate the day.`, { kind: 'warn' });
+      else toast(`${context} the day is off target — ${ops.zoneText(zone)}. Try another swap or regenerate it.`, { kind: 'warn' });
     };
 
     // New meals for the batch this day belongs to — the days that share its plan, no others.
@@ -138,16 +141,16 @@ export function usePlanActionsFor() {
     };
 
     const swap = (di, mi, recipe, isAdd = false) => {
-      let zone = null;
+      let zone = null, possible = true;
       edit((weeks) => {
         const base = weeks[weekStart] || emptyWeek(weekStart, T);
         const others = elsewhere(weeks, di);
         const r = ops.swapMeal({ days: base.days, planGroups: base.groups, di, mi, recipe, T, overrides, isAdd });
-        zone = r.zone;
+        zone = r.zone; possible = r.possible;
         weeks[weekStart] = { ...base, days: r.days };
         mirror(weeks, others, r.days[di]);
       });
-      if (zone) warnZone(zone, isAdd ? 'After adding a meal' : 'After the swap');
+      if (zone) warnZone(zone, isAdd ? 'After adding a meal' : 'After the swap', possible);
     };
 
     const remove = (di, mi) => {
@@ -163,7 +166,7 @@ export function usePlanActionsFor() {
         mirror(weeks, others, r.days[di], true);
         return true;
       });
-      if (result && !result.isEmpty) warnZone(result.zone, 'After removing a meal');
+      if (result && !result.isEmpty) warnZone(result.zone, 'After removing a meal', result.possible);
     };
 
     const dropShake = (di) => {

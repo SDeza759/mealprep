@@ -35,6 +35,7 @@ const _adjustDayMeals = need('adjustDayMeals');
 const _generatePlan = need('generatePlan');
 const _selectVariant = need('selectVariant');
 const _solveDayShakeAware = need('solveDayShakeAware');
+const _solveDay = need('solveDay');
 const _PROTEIN_SHAKE = need('PROTEIN_SHAKE');
 const _initializeData = need('initializeData');
 const _setRandomSeed = need('setRandomSeed');
@@ -72,6 +73,7 @@ export {
   _generatePlan as generatePlan,
   _selectVariant as selectVariant,
   _solveDayShakeAware as solveDayShakeAware,
+  _solveDay as solveDay,
   _PROTEIN_SHAKE as PROTEIN_SHAKE,
   _setRandomSeed as setRandomSeed,
   _DEFAULT_MACROS_PER100 as DEFAULT_MACROS_PER100,

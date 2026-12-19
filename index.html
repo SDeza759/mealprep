@@ -1572,12 +1572,10 @@ function App() {
         variantLabel: newMeals[idx].variantLabel || null,
         ingredients: md.ingredients, totalMacros: mt };
     });
-    // Re-evaluate the protein shake from scratch (mirrors generatePlan and handleRemoveMeal).
-    // A PLANNED shake (solved.planShake) is unconditional — the solve already budgeted for it.
-    // Otherwise the legacy >10%-low safety net applies. Either way the shake lands in dayTotals
-    // here, exactly once.
+    // The protein shake is decided by the solver together with the amounts (solved.planShake);
+    // it lands in dayTotals here, exactly once.
     var proteinShake = null;
-    if (!srcDay.noShake && (solved.planShake || proteinGrams - dayTotals.protein > proteinGrams * 0.10)) {
+    if (!srcDay.noShake && solved.planShake) {
       proteinShake = Object.assign({}, PROTEIN_SHAKE);
       dayTotals.calories += proteinShake.calories; dayTotals.carbs += proteinShake.carbs;
       dayTotals.protein += proteinShake.protein; dayTotals.fat += proteinShake.fat;
@@ -1657,11 +1655,10 @@ function App() {
         isBreakfast: md.recipe.tags.indexOf("breakfast") !== -1, variantLabel: remaining[idx].variantLabel || null,
         ingredients: md.ingredients, totalMacros: mt };
     });
-    // Re-evaluate protein shake from scratch (mirrors generatePlan) — but never bolt a shake
-    // onto a day the user just emptied. A planned shake is unconditional (the solve budgeted
-    // for it); otherwise the legacy >10%-low safety net applies.
+    // The protein shake is decided by the solver together with the amounts — never for a day
+    // the user just emptied.
     var proteinShake = null;
-    if (!isNowEmpty && !srcDay.noShake && (removePlanShake || proteinGrams - dayTotals.protein > proteinGrams * 0.10)) {
+    if (!isNowEmpty && !srcDay.noShake && removePlanShake) {
       proteinShake = Object.assign({}, PROTEIN_SHAKE);
       dayTotals.calories += proteinShake.calories; dayTotals.carbs += proteinShake.carbs;
       dayTotals.protein += proteinShake.protein; dayTotals.fat += proteinShake.fat;

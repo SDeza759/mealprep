@@ -973,6 +973,49 @@ var GROCERY_COUNTABLE = {
   "Egg": { unit: "egg", plural: "eggs", gPerUnit: 50 }
 };
 
+// ===== FOODS TO AVOID =====
+// What a person can leave out in one tap. An ingredient is listed when it IS the food or when the
+// usual product contains it (soy sauce has wheat, Worcestershire has anchovy, kimchi has fish sauce
+// and salted shrimp) — when in doubt it is listed: these are used for allergies. `recipes` adds
+// dishes whose steps call for the food without an ingredient row (dashi in Oyakodon).
+// Every registry row and every seasoning must be sorted here or named in FOOD_GROUPS_NONE;
+// tests/food.js fails on a name that is in neither, so a new ingredient cannot slip past.
+var FOOD_GROUPS = {
+  pork: { label: "Pork", items: ["Pork Belly", "Pork Loin", "Pork Shoulder", "Bacon"] },
+  beef: { label: "Beef", items: ["Beef Sirloin", "Flank Steak", "Ribeye Steak", "Ground Beef (80% lean)", "Ground Beef (90% lean)"], recipes: ["Beef Pho"] },
+  lamb: { label: "Lamb", items: ["Ground Lamb", "Lamb Shoulder"] },
+  poultry: { label: "Poultry", items: ["Chicken Breast", "Chicken Thigh", "Turkey Breast", "Duck Breast", "Duck Leg", "Duck Fat"], recipes: ["Chicken Pho", "Lemon Chicken Orzo", "Marry Me Chicken", "Arroz con Pollo"] },
+  fish: { label: "Fish", items: ["Ahi Tuna", "Canned Tuna", "Cod", "Salmon Fillet", "Sea Bass", "Fish Sauce", "Worcestershire Sauce", "Kimchi", "Green Curry Paste"], recipes: ["Oyakodon", "Doenjang Jjigae"] },
+  shellfish: { label: "Shellfish", items: ["Shrimp", "Clams", "Oyster Sauce", "Kimchi", "Green Curry Paste"] },
+  dairy: { label: "Dairy", items: ["Butter", "Cheddar Cheese", "Evaporated Milk", "Feta Cheese", "Greek Yogurt", "Mozzarella Cheese", "Paneer", "Parmesan Cheese", "Queso Fresco", "Whole Milk", "Blue Cheese", "American Cheese", "Heavy Cream", "Burger Bun"], recipes: ["Shawarma Bowl"] },
+  eggs: { label: "Eggs", items: ["Egg", "Mayonnaise", "Ramen Noodles", "Burger Bun"], recipes: ["Lasagna alla Bolognese"] },
+  gluten: { label: "Gluten", items: ["Flour", "Pasta", "Ramen Noodles", "Bulgur", "Rolled Oats", "Granola", "Panko Breadcrumbs", "Breadcrumbs", "Pita Bread", "Whole Wheat Bread", "Whole Wheat Tortilla", "Flour Tortilla", "Burger Bun", "French Roll", "Soy Sauce", "Dark Soy Sauce", "Hoisin Sauce", "Oyster Sauce", "Tonkatsu Sauce", "Worcestershire Sauce", "Miso Paste", "Doenjang", "Gochujang", "BBQ Sauce"] },
+  soy: { label: "Soy", items: ["Tofu", "Edamame (frozen)", "Soy Sauce", "Dark Soy Sauce", "Miso Paste", "Doenjang", "Gochujang", "Hoisin Sauce", "Oyster Sauce", "Tonkatsu Sauce", "Worcestershire Sauce", "Canned Tuna", "Burger Bun"] },
+  sesame: { label: "Sesame", items: ["Sesame Oil", "Sesame Seeds", "Tahini", "Hummus", "Shichimi Togarashi", "Hoisin Sauce", "Burger Bun"] },
+  alcohol: { label: "Cooking wine", items: ["White Wine", "Dry Sherry", "Sake", "Mirin"] },
+};
+// Checked and in none of the groups above.
+var FOOD_GROUPS_NONE = [
+  "Asparagus", "Avocado", "Basil", "Bell Pepper", "Broccoli", "Cabbage", "Carrot", "Cauliflower", "Cilantro", "Coleslaw Mix", "Corn", "Cucumber", "Eggplant", "Garlic", "Ginger", "Green Beans", "Green Onion", "Green Peas", "Onion", "Potato", "Red Onion", "Romaine Lettuce", "Spinach", "Sweet Potato", "Tomato", "Zucchini", "Bean Sprouts", "Butter Lettuce", "Celery", "Daikon", "Kale", "Mustard Greens", "Ogo Seaweed", "Parsley", "Shallot", "Shiitake Mushroom", "Chinese Broccoli",
+  "Banana", "Blueberries", "Cherries (frozen)", "Lemon Juice", "Lime Juice", "Mango", "Strawberries", "Asian Pear", "Orange",
+  "Basmati Rice", "Brown Rice", "Rice Noodles", "Sweet Potato Noodles", "White Rice", "Cassava Flour", "Cornstarch", "Gram Flour (Besan)", "Tteok",
+  "Black Beans (Dry)", "Chickpeas (Dry)", "Coconut Milk", "Red Lentils", "Tomato Sauce", "White Beans (Dry)", "Grape Leaves", "Green Lentils", "Kidney Beans (Dry)", "Toor Dal", "Sun-Dried Tomatoes", "Corn Tortillas",
+  "Aji Amarillo Paste", "Honey", "Maple Syrup", "Olive Oil", "Nori", "Palm Oil (Dendê)", "Sugar", "Vegetable Oil", "Dill Pickles", "Ketchup",
+  "Salt", "Black Pepper", "Chili Flakes", "Cumin", "Paprika", "Cayenne", "Caraway", "Chili Powder", "Serrano Chile", "Guajillo Chile", "Garlic Powder", "Cinnamon", "Vanilla Extract", "Smoked Paprika", "Red Wine Vinegar", "White Pepper", "Mexican Oregano", "Jalapeno", "Oregano", "Dried Basil", "Mint", "Ancho Chile", "Bay Leaf", "Thyme", "Lemon Zest", "Chipotle Powder", "Bay Leaves", "Epazote", "Turmeric", "Garam Masala", "Coriander Powder", "Cardamom", "Saffron", "Allspice", "Ginger (ground)", "Rice Vinegar", "Karashi", "Curry Powder", "Gochugaru", "Perilla Leaves", "Dried Parsley", "Dill", "Adobo", "Culantro", "Annatto", "Aji Limo", "Star Anise", "Five-Spice", "Baking Powder", "Yellow Mustard", "White Vinegar", "Lemongrass", "Rosemary", "Makrut Lime Leaves", "Nutmeg",
+];
+
+// Dishes that do not wait: raw or barely seared fish, and a smoothie. They start as "cooked fresh"
+// instead of cook-ahead, so they stay out of Cook day unless the user says otherwise.
+var COOK_FRESH = {
+  "Ceviche de Pescado": "raw fish",
+  "Poke Bowl": "raw fish",
+  "Sushi Bowl (Chirashi)": "raw fish",
+  "Tuna Tataki Bowl": "raw fish",
+  "Tuna Nicoise Salad": "rare fish",
+  "Seared Tuna Steak": "rare fish",
+  "Smoothie Bowl": "melts",
+};
+
 var DAYS_NAMES = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
 
 if (typeof module !== 'undefined' && module.exports) {
@@ -984,6 +1027,9 @@ if (typeof module !== 'undefined' && module.exports) {
     RECIPES,
     INGREDIENT_CATEGORIES,
     GROCERY_COUNTABLE,
+    FOOD_GROUPS,
+    FOOD_GROUPS_NONE,
+    COOK_FRESH,
     DAYS_NAMES,
   };
 }

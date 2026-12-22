@@ -3,8 +3,10 @@ import { fmtInt } from '../core/display.js';
 import * as ops from '../core/planOps.js';
 import { Group, Row, Section, Empty, Icon, Bar, cx } from '../ui/index.jsx';
 import { usePlansDoc, useStats, useTargets, useLog } from './hooks.js';
-import { eatenDays } from './derive.js';
-import { addDaysIso, parseIso, todayIso, weekdayIndex } from './dates.js';
+import { eatenDays, weekOf } from './derive.js';
+import { targetsOn } from './log.js';
+import { useToday } from './selection.js';
+import { addDaysIso, parseIso, weekdayIndex } from './dates.js';
 import { SHORT, fmtShortDate, plural } from './common.js';
 
 // History: what you actually ate, from the eaten log (snapshots taken when a meal is checked off, so
@@ -19,9 +21,11 @@ export default function LogView({ onOpenDay }) {
   const [showAll, setShowAll] = useState(false);
   const days = useMemo(() => eatenDays(log, plans), [log, plans]);
   const legacy = (stats && stats.plans) || [];
-  const today = todayIso();
+  const today = useToday();
 
-  const okOf = (d) => ops.zoneCheck(d.totals, T).ok;
+  // Each day is judged by the targets it had, not by today's.
+  const targetOf = (iso) => targetsOn({ log, week: weekOf(plans, iso), di: weekdayIndex(iso), iso, today, T });
+  const okOf = (d) => ops.zoneCheck(d.totals, targetOf(d.iso)).ok;
   // Stats count finished days only — today is still in progress.
   const recent = days.filter((d) => d.iso > addDaysIso(today, -31) && d.iso < today);
   const onTarget = recent.filter(okOf).length;
@@ -93,7 +97,7 @@ export default function LogView({ onOpenDay }) {
           <Group>
             {(showAll ? days : days.slice(0, 7)).map((d) => {
               const ok = okOf(d);
-              const pct = Math.round((d.totals.calories / T.calories) * 100);
+              const pct = Math.round((d.totals.calories / targetOf(d.iso).calories) * 100);
               return (
                 <Row key={d.iso} onClick={() => onOpenDay(d.iso)} chevron title={d.iso === today ? 'Today' : fmtShortDate(parseIso(d.iso))}
                   sub={`${d.slots ? `${d.count} of ${d.slots}` : d.eaten} checked off · ${fmtInt(d.totals.calories)} kcal`}

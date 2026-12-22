@@ -220,6 +220,7 @@ export default function DaysPanel() {
         </div>
       </div>
 
+      {every === 7 && <div className="note">Cooked food keeps 3 to 4 days in the fridge. Cook day tells you which portions to freeze.</div>}
       {strainText && <div className="callout warn"><Icon name="alert" size={16} style={{ color: 'var(--warn)' }} />{strainText}</div>}
 
       <div className="wk-field">

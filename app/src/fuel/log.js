@@ -53,13 +53,24 @@ export function eatenOn(log, iso, day) {
   };
 }
 
-// Toggle one entry on a date; empty dates are dropped.
-export function toggleEntry(log, iso, key, snap) {
+// Toggle one entry on a date; empty dates are dropped. `T` = the targets that day is judged by; they
+// are kept beside it, so changing the targets later never rewrites how a past day went.
+export function toggleEntry(log, iso, key, snap, T) {
   const days = { ...((log && log.days) || {}) };
+  const targets = { ...((log && log.targets) || {}) };
   const d = { ...(days[iso] || {}) };
   if (d[key]) delete d[key]; else d[key] = snap;
-  if (Object.keys(d).length) days[iso] = d; else delete days[iso];
-  return { ...(log || {}), days };
+  if (Object.keys(d).length) { days[iso] = d; if (T) targets[iso] = T; } else { delete days[iso]; delete targets[iso]; }
+  return { ...(log || {}), days, targets };
+}
+
+// The targets a date is judged by: today and later, the current ones (T). A past day keeps its own —
+// stored with its checks, else the ones its plan was built for, else its week's.
+export function targetsOn({ log, week, di, iso, today, T }) {
+  if (iso >= today) return T;
+  const day = week && week.days && week.days[di];
+  const own = (log && log.targets && log.targets[iso]) || (day && day.targets) || (week && week.targets);
+  return own && own.calories > 0 ? own : T;
 }
 
 // One-time move of the old per-week eaten marks (plans.weeks[ws].eaten {"di-mi": true}) into the log,

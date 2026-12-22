@@ -1,6 +1,7 @@
 // Reference model of one day, used to CHECK the app's solver — it shares no code with it.
 // The rules are the same ones (which ingredients may scale, the 0.5x–3.0x window, eggs in 50 g
-// steps, an egg that only binds stays as written), written out again here and solved with the
+// steps, an egg that only binds stays as written, small items — under 50 kcal, soy sauce — in step
+// with the size of their meal), written out again here and solved with the
 // reference simplex in lp.js. When a day cannot be on target, lp.js returns a certificate that
 // is re-checked with plain arithmetic.
 'use strict';
@@ -45,12 +46,20 @@ function buildModel(meals, opts) {
   const mealFixed = meals.map(() => [0, 0, 0, 0]);
   const vars = [];     // continuous: { mi, name, g0, A }
   const discrete = []; // { mi, name, options: [[cal,carbs,pro,fat] ...], grams: [...] }
+  const isSmall = (ing) => !ing.isSpice && !alg.isUnitBased(ing.name) && (ing.name === 'Soy Sauce' || (ing.calories || 0) < 50);
   meals.forEach((meal, mi) => {
+    // Small items follow the meal: small scale = meal kcal ÷ recipe kcal. Writing the meal as
+    // rest + small × scale and solving for the scale gives scale = rest now ÷ rest in the recipe, so
+    // a calorie of the rest always carries the same amount of the small items' macros.
+    const small = meal.ingredients.filter(isSmall);
+    const restKcal = meal.ingredients.reduce((s, i) => s + (i.isSpice || isSmall(i) ? 0 : i.calories || 0), 0);
+    const tied = KEYS.map((k) => (restKcal > 0 ? small.reduce((s, i) => s + (i[k] || 0), 0) / restKcal : 0));
     meal.ingredients.forEach((ing) => {
-      const A = KEYS.map((k) => ing[k] || 0);
+      if (ing.isSpice || isSmall(ing)) return;
+      const own = KEYS.map((k) => ing[k] || 0);
+      const A = own.map((v, k) => v + own[0] * tied[k]);
       const unit = alg.isUnitBased(ing.name);
-      const fixed = ing.isSpice || ing.name === 'Soy Sauce' || (ing.name !== 'Egg' && unit) || A[0] < 50;
-      if (fixed) {
+      if (ing.name !== 'Egg' && unit) {
         const flex = o.unitFlex && o.unitFlex[ing.name];
         if (flex && unit && !ing.isSpice) {
           const per = data.UNIT_INGREDIENTS[ing.name].gPerUnit;
@@ -63,7 +72,7 @@ function buildModel(meals, opts) {
       }
       if (ing.name === 'Egg') {
         let top = true;
-        meal.ingredients.forEach((other) => { if (other.name !== 'Egg' && !other.isSpice && (other.protein || 0) > A[2]) top = false; });
+        meal.ingredients.forEach((other) => { if (other.name !== 'Egg' && !other.isSpice && (other.protein || 0) > own[2]) top = false; });
         if (!top) { // binder egg: stays at recipe grams
           for (let k = 0; k < 4; k++) { baseline[k] += A[k]; mealFixed[mi][k] += A[k]; }
           return;

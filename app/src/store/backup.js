@@ -2,6 +2,7 @@
 // export ({stats, savedPlans, ...}) or a raw dump of its localStorage keys.
 import { allDocs } from './store.js';
 import { LEGACY_KEYS, normalizeDaygroups } from './migrate.js';
+import { cleanDocs } from './check.js';
 
 export function buildBackup() {
   return { app: 'dialed', format: 1, exportedAt: new Date().toISOString(), docs: allDocs() };
@@ -9,7 +10,8 @@ export function buildBackup() {
 
 const KNOWN_DOCS = ['settings', 'daygroups', 'plan', 'plans', 'log', 'savedPlans', 'favorites', 'stats', 'overrides', 'habits', 'body', 'train', 'meta'];
 
-// Returns { source: 'dialed' | 'legacy', docs: {...} } or throws with a readable message.
+// Every document is read piece by piece (check.js): what can't be used is left out and counted.
+// Returns { source: 'dialed' | 'legacy', docs: {...}, dropped } or throws with a readable message.
 export function parseBackup(text) {
   let data;
   try { data = JSON.parse(text); } catch { throw new Error('That file is not valid JSON.'); }
@@ -19,7 +21,7 @@ export function parseBackup(text) {
     const docs = {};
     for (const [k, v] of Object.entries(data.docs)) if (KNOWN_DOCS.includes(k)) docs[k] = v;
     delete docs.meta;
-    return { source: 'dialed', docs };
+    return checked('dialed', docs);
   }
 
   const docs = {};
@@ -38,7 +40,13 @@ export function parseBackup(text) {
     docs[docKey] = docKey === 'daygroups' ? normalizeDaygroups(v) : v;
   }
   if (Object.keys(docs).length === 0) throw new Error('No Dialed or Actual Size Optimizer data found in that file.');
-  return { source: 'legacy', docs };
+  return checked('legacy', docs);
+}
+
+function checked(source, input) {
+  const { docs, dropped } = cleanDocs(input);
+  if (!Object.keys(docs).length) throw new Error('That file is damaged: nothing in it can be read.');
+  return { source, docs, dropped };
 }
 
 export function backupFileName() {

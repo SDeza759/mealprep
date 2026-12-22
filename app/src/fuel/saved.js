@@ -93,7 +93,7 @@ export function applySaved(plans, entry, fromIso, { excluded, T, overrides, empt
       }
       if (ck) fitted[ck] = day;
     }
-    w.days[wd] = { ...JSON.parse(JSON.stringify(day)), day: wd };
+    w.days[wd] = { ...JSON.parse(JSON.stringify(day)), day: wd, targets: ops.slimTargets(T) };
     if (gk == null) delete w.groups[wd];
     else {
       // One batch per saved shared plan: `run` (its first date here) keeps it one across week documents.

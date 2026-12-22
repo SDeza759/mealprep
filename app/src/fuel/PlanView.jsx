@@ -4,9 +4,11 @@ import { DAYS_NAMES } from '../core/index.js';
 import { fmtInt } from '../core/display.js';
 import * as ops from '../core/planOps.js';
 import { Button, Row, Tag, Icon, Seg, Confirm, MenuButton, Group, Empty, cx, useIsDesktop, useToast } from '../ui/index.jsx';
-import { usePlansDoc, useTargets, useDayGroups, useUnits, usePlanActionsFor, useRangeActions, useSettings, useLog, useSavedPlans, emptyWeek } from './hooks.js';
-import { useSelectedDate } from './selection.js';
-import { weekStartOf, weekdayIndex, todayIso, isoDate, parseIso, addDaysIso } from './dates.js';
+import { usePlansDoc, useTargets, useDayGroups, useUnits, usePlanActionsFor, useRangeActions, useSettings, useLog, useSavedPlans, emptyWeek, undoAction } from './hooks.js';
+import { useSelectedDate, useToday } from './selection.js';
+import { targetsOn } from './log.js';
+import { OldTargetsNote, UnwantedNote } from './PlanNotes.jsx';
+import { weekStartOf, weekdayIndex, isoDate, parseIso, addDaysIso } from './dates.js';
 import { MONTH_LONG, fmtDaySpan, fmtDayNum, fmtLongDate, plural } from './common.js';
 import { planRows, planBlocks, dayOf } from './derive.js';
 import { Kcal, MacroLine, ZoneStatus } from './bits.jsx';
@@ -62,14 +64,15 @@ export default function PlanView({ n, onLoad }) {
   const openSwap = (ws, di, mi, isAdd = false) => { setDetail(null); setSwapTarget({ ws, di, mi, isAdd }); };
   const pick = (recipe) => { if (!swapTarget) return; actionsFor(swapTarget.ws).swap(swapTarget.di, swapTarget.mi, recipe, swapTarget.isAdd); setSwapTarget(null); };
 
-  const today = todayIso();
+  const today = useToday();
+  const targetsFor = (r) => targetsOn({ week: r.doc, di: r.di, iso: r.iso, today, T });
   // The dates Generate (and Clear) act on — n days, run on to the end of the last batch.
   const eff = rangeFor(date, n);
   const rows = planRows(plans, dg.excluded, date, eff.n);
   const blocks = planBlocks(rows);
   const plannedRows = rows.filter((r) => r.planned);
   const summary = ops.weeklySummary(plannedRows.map((r) => r.day), [], T);
-  const offDays = plannedRows.filter((r) => !ops.zoneCheck(r.day.totals, T).ok).length;
+  const offDays = plannedRows.filter((r) => !ops.zoneCheck(r.day.totals, targetsFor(r)).ok).length;
   const listEmpty = plannedRows.length === 0;
   const sel = weekdayIndex(date);
   const selFree = dg.excluded.includes(sel);
@@ -121,7 +124,10 @@ export default function PlanView({ n, onLoad }) {
   ];
   const openMeal = (b, bi, mi) => setDetail({ ws: bi.lead.ws, di: bi.lead.di, mi, days: b.rows.map((r) => ({ ws: r.ws, di: r.di, iso: r.iso })) });
   // A gap takes just its own days; a day inside a batch that is already planned gets that batch's meals.
-  const fillGap = (b) => { if (generateRange(b.first.iso, b.rows.length, { keepDays: true, exact: true })) toast(`Planned ${fmtDaySpan(b.first.iso, b.last.iso)}.`, { kind: 'ok' }); };
+  const fillGap = (b) => {
+    const r = generateRange(b.first.iso, b.rows.length, { keepDays: true, exact: true });
+    if (r) toast(`Planned ${fmtDaySpan(b.first.iso, b.last.iso)}.`, { kind: 'ok', action: undoAction(r.undo) });
+  };
   const gapLabel = (b) => (b.rows.length === 1 ? 'Plan this day' : `Plan these ${b.rows.length} days`);
 
   // ----- phone: one card per block -----
@@ -160,7 +166,7 @@ export default function PlanView({ n, onLoad }) {
           );
         })}
         {bi.day.proteinShake && <Row className="shake-row" compact title="Protein shake" sub="Tops up protein" trailing={<Kcal value={bi.day.proteinShake.calories} style={{ marginRight: 26 }} />} />}
-        <div className="block-foot"><MacroLine m={bi.day.totals} /><ZoneStatus totals={bi.day.totals} T={T} /></div>
+        <div className="block-foot"><MacroLine m={bi.day.totals} /><ZoneStatus totals={bi.day.totals} T={targetsFor(b.last)} /></div>
       </div>
     );
   };
@@ -214,7 +220,7 @@ export default function PlanView({ n, onLoad }) {
         <div className="prow-total">
           <span className="num" style={{ fontSize: 19 }}>{fmtInt(bi.day.totals.calories)}<span className="unit">kcal</span></span>
           <MacroLine m={bi.day.totals} kcal={false} />
-          <ZoneStatus totals={bi.day.totals} T={T} />
+          <ZoneStatus totals={bi.day.totals} T={targetsFor(b.last)} />
         </div>
         <div className="prow-act"><MenuButton items={blockMenu(b, bi)} label={`More for ${bi.span}`} /></div>
       </div>
@@ -255,6 +261,7 @@ export default function PlanView({ n, onLoad }) {
     </div>
   );
 
+  const notes = <><OldTargetsNote /><UnwantedNote /></>;
   const sheets = (
     <>
       {detail && (
@@ -284,6 +291,7 @@ export default function PlanView({ n, onLoad }) {
             <DaysPanel />
             {ms.n > 0 && <AvgLine label={`${MONTH_LONG[month.m]} daily average · ${plural(ms.n, 'day')}`} avg={ms.avg} />}
           </div>
+          {notes}
           {sheets}
         </>
       );
@@ -292,6 +300,7 @@ export default function PlanView({ n, onLoad }) {
       <>
         <MonthPager date={date} onSelect={setDate} month={month} onMonth={setMonth} plans={plans} log={log} excluded={dg.excluded} T={T} head={viewSeg} range={range} />
         {planBar}
+        {notes}
         {listEmpty ? emptyState : <div className="blocks">{blocks.map(phoneBlock)}</div>}
         {sheets}
       </>
@@ -303,6 +312,7 @@ export default function PlanView({ n, onLoad }) {
     <>
       <DayStrip date={date} onSelect={setDate} info={stripInfo} right={viewSeg} rangeDays={eff.n} />
       {planBar}
+      {notes}
       {listEmpty ? emptyState : desktop ? <div className="ptable">{blocks.map(deskRow)}</div> : <div className="blocks">{blocks.map(phoneBlock)}</div>}
       {sheets}
     </>

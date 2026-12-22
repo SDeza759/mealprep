@@ -13,6 +13,10 @@ function open() {
   if (!dbPromise) {
     dbPromise = openDB(DB_NAME, 1, {
       upgrade(db) { db.createObjectStore(STORE); },
+      // Never stand in the way of another window that needs the database to itself, and open it
+      // again when the browser has closed it.
+      blocking(cur, next, ev) { ev.target.close(); dbPromise = null; },
+      terminated() { dbPromise = null; },
     });
   }
   return dbPromise;

@@ -1,5 +1,6 @@
 /* global INGREDIENT_REGISTRY, UNIT_INGREDIENTS, RECIPE_SPICE_OVERRIDES, RECIPE_COOKING_DATA, RECIPES,
-   INGREDIENT_CATEGORIES, GROCERY_COUNTABLE, DAYS_NAMES, isUnitBased, getUnitCount, round1,
+   INGREDIENT_CATEGORIES, GROCERY_COUNTABLE, FOOD_GROUPS, COOK_FRESH, DAYS_NAMES, foodRules, recipeFor,
+   allowedRecipes, recipeMinutes, isUnitBased, getUnitCount, round1,
    applyIngredientOverrides, adjustDayMeals, generatePlan, selectVariant, solveDayShakeAware,
    PROTEIN_SHAKE, initializeData, setRandomSeed, state, DEFAULT_MACROS_PER100, getCategory,
    formatImperial, buildGroceryList, groceryQtyText, groceryToText */
@@ -24,6 +25,8 @@ const _RECIPE_COOKING_DATA = need('RECIPE_COOKING_DATA');
 const _RECIPES = need('RECIPES');
 const _INGREDIENT_CATEGORIES = need('INGREDIENT_CATEGORIES');
 const _GROCERY_COUNTABLE = need('GROCERY_COUNTABLE');
+const _FOOD_GROUPS = need('FOOD_GROUPS');
+const _COOK_FRESH = need('COOK_FRESH');
 const _DAYS_NAMES = need('DAYS_NAMES');
 
 // ----- algorithm.js -----
@@ -34,6 +37,10 @@ const _applyIngredientOverrides = need('applyIngredientOverrides');
 const _adjustDayMeals = need('adjustDayMeals');
 const _generatePlan = need('generatePlan');
 const _selectVariant = need('selectVariant');
+const _foodRules = need('foodRules');
+const _recipeFor = need('recipeFor');
+const _allowedRecipes = need('allowedRecipes');
+const _recipeMinutes = need('recipeMinutes');
 const _solveDayShakeAware = need('solveDayShakeAware');
 const _solveDay = need('solveDay');
 const _PROTEIN_SHAKE = need('PROTEIN_SHAKE');
@@ -64,7 +71,13 @@ export {
   _RECIPES as RECIPES,
   _INGREDIENT_CATEGORIES as INGREDIENT_CATEGORIES,
   _GROCERY_COUNTABLE as GROCERY_COUNTABLE,
+  _FOOD_GROUPS as FOOD_GROUPS,
+  _COOK_FRESH as COOK_FRESH,
   _DAYS_NAMES as DAYS_NAMES,
+  _foodRules as foodRules,
+  _recipeFor as recipeFor,
+  _allowedRecipes as allowedRecipes,
+  _recipeMinutes as recipeMinutes,
   _isUnitBased as isUnitBased,
   _getUnitCount as getUnitCount,
   _round1 as round1,

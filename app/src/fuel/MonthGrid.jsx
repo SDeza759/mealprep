@@ -4,7 +4,7 @@ import * as ops from '../core/planOps.js';
 import { Icon, IconButton, Button, cx } from '../ui/index.jsx';
 import { MONTH_LONG, SHORT } from './common.js';
 import { isoDate, parseIso, todayIso, weekStartOf, weekdayIndex, mondayOf } from './dates.js';
-import { eatenOn } from './log.js';
+import { eatenOn, targetsOn } from './log.js';
 
 const MAX_NAMES = 4;
 
@@ -36,7 +36,7 @@ export function MonthCells({ y, m, date, onSelect, onOpenWeek, plans, log, exclu
       iso, out: d.getMonth() !== m, isFree: excluded.includes(di) && !planned, planned,
       names: planned ? day.meals.map((meal) => meal.name) : [],
       kcal: planned ? day.totals.calories : 0,
-      warn: planned && !ops.zoneCheck(day.totals, T).ok,
+      warn: planned && !ops.zoneCheck(day.totals, targetsOn({ week: wk, di, iso, today, T })).ok,
       eaten: e ? e.count : 0, total: e ? e.planned : 0,
     };
   };

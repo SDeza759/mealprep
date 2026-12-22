@@ -1,18 +1,22 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { RECIPES, INGREDIENT_REGISTRY } from '../core/index.js';
 import { fmtInt } from '../core/display.js';
 import { Group, Row, Section, Button, IconButton, Seg, Toggle, Sheet, Confirm, PageHead, Icon, MacroDot, cx, useToast, useIsDesktop } from '../ui/index.jsx';
-import { useSettings, useTargets } from '../fuel/hooks.js';
-import { MACROS } from '../fuel/common.js';
+import * as ops from '../core/planOps.js';
+import { useSettings, useTargets, usePrefs } from '../fuel/hooks.js';
+import { MACROS, plural } from '../fuel/common.js';
+import { OldTargetsNote } from '../fuel/PlanNotes.jsx';
+import FoodPrefs, { useTrial, TrialNote } from './FoodPrefs.jsx';
 import { ACCENTS } from '../store/defaults.js';
 import { buildBackup, parseBackup, saveJson, backupFileName } from '../store/backup.js';
-import { replaceAll, clearAll, allDocs, setDoc, normalizeDocs } from '../store/store.js';
+import { mergeDocs } from '../store/check.js';
+import { replaceAll, clearAll, allDocs } from '../store/store.js';
 import { storageMode } from '../store/db.js';
 import pkg from '../../package.json';
 
 const TITLES = {
-  appearance: 'Appearance', targets: 'Daily targets', units: 'Units',
+  appearance: 'Appearance', targets: 'Daily targets', food: 'Food preferences', units: 'Units',
   notifications: 'Notifications', backup: 'Backup and restore', about: 'About Dialed',
 };
 
@@ -40,19 +44,40 @@ function Appearance() {
   );
 }
 
+const KCAL = { min: 1000, max: 6000 };
+const readNum = (v) => { const n = Number(String(v).replace(',', '.')); return String(v).trim() === '' || !Number.isFinite(n) ? null : n; };
+
+// The fields hold what is being typed; the targets change only once the numbers make sense, so a
+// half-typed "3" or a split at 95% never reaches the plan.
 function Targets() {
   const [settings, patch] = useSettings();
   const T = useTargets();
-  const t = settings.targets;
-  const set = (k, v) => patch({ targets: { ...t, [k]: v === '' ? '' : Number(v) } });
-  const num = (v) => (v === '' ? '' : v);
-  const fields = [['carbPct', MACROS[0], T.carbGrams], ['proteinPct', MACROS[1], T.proteinGrams], ['fatPct', MACROS[2], T.fatGrams]];
+  const saved = settings.targets;
+  const [draft, setDraft] = useState(() => Object.fromEntries(['calories', 'carbPct', 'proteinPct', 'fatPct'].map((k) => [k, String(saved[k])])));
+  const prefs = usePrefs();
+  const trial = useTrial(T, prefs);
+
+  const nums = Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, readNum(v)]));
+  const kcalOk = nums.calories != null && nums.calories >= KCAL.min && nums.calories <= KCAL.max;
+  const pcts = [nums.carbPct, nums.proteinPct, nums.fatPct];
+  const pctsOk = pcts.every((p) => p != null && p >= 0 && p <= 100);
+  const D = ops.targetsFrom({ calories: kcalOk ? nums.calories : saved.calories, carbPct: nums.carbPct, proteinPct: nums.proteinPct, fatPct: nums.fatPct });
+  const splitOk = pctsOk && D.pctValid;
+  useEffect(() => {
+    const next = { ...saved, ...(kcalOk ? { calories: Math.round(nums.calories) } : {}), ...(splitOk ? { carbPct: nums.carbPct, proteinPct: nums.proteinPct, fatPct: nums.fatPct } : {}) };
+    if (Object.keys(next).some((k) => next[k] !== saved[k])) patch({ targets: next });
+  }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const set = (k) => (e) => setDraft({ ...draft, [k]: e.target.value });
+  const gap = Math.round((100 - D.pctSum) * 10) / 10;
+  const fields = [['carbPct', MACROS[0], D.carbGrams], ['proteinPct', MACROS[1], D.proteinGrams], ['fatPct', MACROS[2], D.fatGrams]];
+  const still = `${fmtInt(T.calories)} kcal at ${saved.carbPct}/${saved.proteinPct}/${saved.fatPct}`;
   return (
     <>
       <Group pad className="stack-lg">
         <label className="field">
           <span>Calories a day</span>
-          <div className="hstack-sm"><input className="input num" style={{ maxWidth: 180 }} type="number" inputMode="numeric" min={1000} max={6000} step={10} value={num(t.calories)} onChange={(e) => set('calories', e.target.value)} /><span className="muted">kcal</span></div>
+          <div className="hstack-sm"><input className="input num" style={{ maxWidth: 180 }} type="text" inputMode="numeric" autoComplete="off" aria-invalid={!kcalOk} value={draft.calories} onChange={set('calories')} /><span className="muted">kcal</span></div>
         </label>
         <div className="stack-sm">
           <span className="small strong" style={{ color: 'var(--muted)' }}>Split</span>
@@ -60,20 +85,23 @@ function Targets() {
             {fields.map(([k, m, grams]) => (
               <label key={k} className="field">
                 <span className="hstack-sm" style={{ gap: 6 }}><MacroDot color={m.color} />{m.label}</span>
-                <div className="hstack-sm" style={{ gap: 4 }}><input className="input num" type="number" inputMode="numeric" min={0} max={100} value={num(t[k])} onChange={(e) => set(k, e.target.value)} /><span className="muted">%</span></div>
+                <div className="hstack-sm" style={{ gap: 4 }}><input className="input num" type="text" inputMode="decimal" autoComplete="off" aria-invalid={!splitOk} value={draft[k]} onChange={set(k)} /><span className="muted">%</span></div>
                 <span className="small muted">{Math.round(grams)} g a day</span>
               </label>
             ))}
           </div>
           <div className="split-bar" style={{ height: 8, marginTop: 6 }}>
-            {fields.map(([k, m]) => <i key={k} style={{ width: `${Math.max(0, Number(t[k]) || 0)}%`, '--c': m.color }} />)}
+            {fields.map(([k, m]) => <i key={k} style={{ width: `${Math.max(0, Math.min(100, nums[k] || 0))}%`, '--c': m.color }} />)}
           </div>
         </div>
-        {T.pctValid
-          ? <div className="status ok"><Icon name="checkCircle" size={16} stroke={2.2} />{fmtInt(T.calories)} kcal · {Math.round(T.carbGrams)} g carbs · {Math.round(T.proteinGrams)} g protein · {Math.round(T.fatGrams)} g fat</div>
-          : <div className="callout warn"><Icon name="alert" size={16} style={{ color: 'var(--warn)' }} />The split adds up to {T.pctSum}%. It needs to be exactly 100% before Dialed can plan.</div>}
+        {!kcalOk || !splitOk ? (
+          <div className="callout warn" role="status"><Icon name="alert" size={16} style={{ color: 'var(--warn)' }} />
+            <span>{!kcalOk ? `Calories need to be between ${fmtInt(KCAL.min)} and ${fmtInt(KCAL.max)}.` : !pctsOk ? 'Each part of the split needs to be between 0 and 100%.' : `The split adds up to ${D.pctSum}%: ${gap > 0 ? `add ${gap}` : `take off ${-gap}`}% to reach 100.`} Your plan still uses {still}.</span>
+          </div>
+        ) : <TrialNote trial={trial} tail="More meals a day or a split nearer 35/40/25 is easier to meet." />}
       </Group>
-      <div className="note">Every planned day lands within 5% of all four numbers. Common starting points: protein around 0.8–1 g per pound of body weight, fat 20–30% of calories, carbs for the rest.</div>
+      <OldTargetsNote />
+      <div className="note">Common starting points: protein around 0.8–1 g per pound of body weight, fat 20–30% of calories, carbs for the rest.</div>
     </>
   );
 }
@@ -134,10 +162,12 @@ function Backup() {
     if (!pending) return;
     const current = allDocs();
     if (mode === 'replace') await replaceAll({ ...pending.docs, meta: current.meta });
-    else { for (const [k, v] of Object.entries(pending.docs)) setDoc(k, v); normalizeDocs(); }
+    else await replaceAll({ ...current, ...mergeDocs(current, pending.docs) });
     toast(`Imported from ${pending.source === 'dialed' ? 'a Dialed backup' : 'the old app'}.`, { kind: 'ok' });
     setPending(null);
   };
+  const [kept, setKept] = useState(null);
+  useEffect(() => { if (navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(setKept, () => {}); }, []);
   const wipe = async () => { await clearAll(); window.location.reload(); };
 
   return (
@@ -150,15 +180,16 @@ function Backup() {
       <div className="note">Coming from Actual Size Optimizer? In the old app open Stats › Data Management › Export JSON, then restore that file here.</div>
       <Section label="On this device">
         <Group>
-          <Row title="Storage used" trailing={<span className="lrow-val">about {size} KB</span>} sub={storageMode() === 'idb' ? 'Saved in the browser’s database' : 'Saved in browser storage'} />
+          <Row title="Storage used" trailing={<span className="lrow-val">about {size} KB</span>} sub={kept ? 'Protected: the browser won’t clear it to free up space' : storageMode() === 'idb' ? 'The browser may clear it if space runs low. Export a backup now and then.' : 'Saved in browser storage'} />
           <Row title="Erase everything" sub="Start over as a brand-new install" danger onClick={() => setConfirmClear(true)} leading={<Icon name="trash" size={20} style={{ color: 'var(--danger)' }} />} />
         </Group>
       </Section>
       <Sheet open={!!pending} onClose={() => setPending(null)} small title="Restore this file?" subtitle={pending ? (pending.source === 'dialed' ? 'Dialed backup' : 'Old app export') : ''}
         footer={<><Button block onClick={() => apply('merge')}>Add to mine</Button><Button block variant="primary" onClick={() => apply('replace')}>Replace mine</Button></>}>
         <div style={{ fontSize: 15, color: 'var(--fg2)', lineHeight: 1.5 }}>
-          <b>Replace mine</b> swaps your data for the file's. <b>Add to mine</b> keeps anything the file doesn't include — use it when the file only holds part of your data, like the old app's history.
+          <b>Replace mine</b> swaps your data for the file's. <b>Add to mine</b> only fills in what is missing here: days without meals, history, saved plans and favorites. Nothing of yours is changed.
         </div>
+        {pending && pending.dropped > 0 && <div className="callout warn"><Icon name="alert" size={16} style={{ color: 'var(--warn)' }} />{plural(pending.dropped, 'part')} of this file can't be read and will be left out.</div>}
       </Sheet>
       <Confirm open={confirmClear} onClose={() => setConfirmClear(false)} title="Erase everything on this device?" confirmLabel="Erase" danger onConfirm={wipe}
         body="Every plan, check-off, favorite and setting is deleted and Dialed restarts as a fresh install. Export a backup first if you might want any of it back." />
@@ -181,7 +212,7 @@ function About() {
   );
 }
 
-const SECTIONS = { appearance: Appearance, targets: Targets, units: Units, notifications: Notifications, backup: Backup, about: About };
+const SECTIONS = { appearance: Appearance, targets: Targets, food: FoodPrefs, units: Units, notifications: Notifications, backup: Backup, about: About };
 
 export default function SettingsSection() {
   const { section } = useParams();

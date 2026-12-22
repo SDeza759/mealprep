@@ -10,18 +10,18 @@ import './theme/base.css';
 import { createRoot } from 'react-dom/client';
 import { boot } from './store/store.js';
 import App from './App.jsx';
+import { RecoveryScreen, SlowStart } from './shell/Recovery.jsx';
 
 const root = createRoot(document.getElementById('root'));
 root.render(<div className="splash">Loading…</div>);
 
+// Another window can hold the database and keep this one waiting: say so instead of loading for ever.
+const slow = setTimeout(() => root.render(<SlowStart />), 8000);
+
 boot()
-  .then(() => root.render(<App />))
+  .then(() => { clearTimeout(slow); root.render(<App />); })
   .catch((err) => {
+    clearTimeout(slow);
     console.error(err);
-    root.render(
-      <div className="splash" style={{ flexDirection: 'column', gap: 12, padding: 24, textAlign: 'center' }}>
-        <div className="num" style={{ fontSize: 24, color: 'var(--fg)' }}>Dialed could not start</div>
-        <div className="small">{String(err && err.message ? err.message : err)}</div>
-      </div>,
-    );
+    root.render(<RecoveryScreen error={err} />);
   });

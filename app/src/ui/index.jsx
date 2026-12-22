@@ -322,8 +322,9 @@ export function ToastProvider({ children }) {
   const timer = useRef(null);
   const show = useCallback((message, opts = {}) => {
     clearTimeout(timer.current);
-    setToast({ message, kind: opts.kind || 'info', id: Date.now() });
-    timer.current = setTimeout(() => setToast(null), opts.duration || (opts.kind === 'warn' ? 6000 : 2600));
+    // `action` { label, onClick } is the way back ("Undo"): it needs time to be read and reached.
+    setToast({ message, kind: opts.kind || 'info', action: opts.action || null, id: Date.now() });
+    timer.current = setTimeout(() => setToast(null), opts.duration || (opts.action ? 8000 : opts.kind === 'warn' ? 6000 : 2600));
   }, []);
   const value = useMemo(() => show, [show]);
   return (
@@ -334,7 +335,8 @@ export function ToastProvider({ children }) {
           {toast.kind === 'warn' && <Icon name="alert" size={18} />}
           {toast.kind === 'ok' && <Icon name="checkCircle" size={18} />}
           <span>{toast.message}</span>
-          <button type="button" onClick={() => setToast(null)} aria-label="Dismiss"><Icon name="x" size={16} /></button>
+          {toast.action && <button type="button" className="toast-act" onClick={() => { setToast(null); toast.action.onClick(); }}>{toast.action.label}</button>}
+          <button type="button" className="toast-x" onClick={() => setToast(null)} aria-label="Dismiss"><Icon name="x" size={16} /></button>
         </div>
       )}
     </ToastCtx.Provider>

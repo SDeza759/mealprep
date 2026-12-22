@@ -7,7 +7,8 @@ import RecipesView from '../fuel/RecipesView.jsx';
 import HistoryView from '../fuel/LogView.jsx';
 import { SavePlanSheet, LoadPlanSheet } from '../fuel/SavedPlans.jsx';
 import { savedDays } from '../fuel/saved.js';
-import { useSettings, useRangeActions } from '../fuel/hooks.js';
+import { useSettings, useRangeActions, undoAction } from '../fuel/hooks.js';
+import { foodRules } from '../core/index.js';
 import { useSelectedDate } from '../fuel/selection.js';
 import { parseIso } from '../fuel/dates.js';
 import { fmtRange, fmtDayNum, plural } from '../fuel/common.js';
@@ -49,7 +50,10 @@ export default function Fuel() {
   };
   const generate = (from) => {
     const r = generateRange(from, n);
-    if (r) toast(`Planned ${fmtRange(from, r.n)}.${r.extra > 0 && r.tail ? ` ${plural(r.extra, 'extra day')} to keep ${r.tail.name} together.` : ''}`, { kind: 'ok' });
+    if (!r) return;
+    const extra = r.extra > 0 && r.tail ? ` ${plural(r.extra, 'extra day')} to keep ${r.tail.name} together.` : '';
+    const off = r.off ? ` ${plural(r.off, 'day')} could not reach your targets: they are hard to meet with your recipes.` : '';
+    toast(`Planned ${fmtRange(from, r.n)}.${extra}${off}`, { kind: off ? 'warn' : 'ok', action: undoAction(r.undo) });
   };
   const keptNote = (kept) => (kept && kept.length ? ` ${ops.listText(kept.map(fmtDayNum))} ${kept.length === 1 ? 'keeps its meals — it shares them' : 'keep their meals — they share them'} with the days before.` : '');
   // Load a saved plan from the selected day. Days that already hold meals are replaced only after a
@@ -57,7 +61,10 @@ export default function Fuel() {
   const spanOf = (isos) => fmtRange(isos[0], Math.round((parseIso(isos[isos.length - 1]) - parseIso(isos[0])) / 86400000) + 1);
   const doLoad = (entry) => {
     const r = loadSaved(entry, date);
-    if (r && r.isos.length) toast(`Loaded “${entry.name}” onto ${spanOf(r.isos)}.${r.adjusted ? ' Portions adjusted to your current targets.' : ''}`, { kind: 'ok' });
+    if (!r || !r.isos.length) return;
+    const rules = foodRules({ ...settings.food, maxMinutes: null });
+    const unwanted = [...new Set(savedDays(entry).flatMap(({ day }) => day.meals.flatMap((m) => m.ingredients.filter((i) => rules.names[i.name]).map((i) => i.name))))];
+    toast(`Loaded “${entry.name}” onto ${spanOf(r.isos)}.${r.adjusted ? ' Portions adjusted to your current targets.' : ''}${unwanted.length ? ` It has food you leave out: ${ops.listText(unwanted)}.` : ''}`, { kind: unwanted.length ? 'warn' : 'ok', action: undoAction(r.undo) });
   };
   const startLoad = (entry) => {
     setLoadOpen(false);
@@ -102,7 +109,7 @@ export default function Fuel() {
         onConfirm={() => { if (confirmLoad) doLoad(confirmLoad.entry); }}
         body={confirmLoad ? `“${confirmLoad.entry.name}” goes onto ${confirmLoad.span}; portions and fresh/batch choices on ${confirmLoad.one ? 'that day' : 'those days'} reset. Anything already checked off stays in History.` : ''} />
       <Confirm open={confirmClear} onClose={() => setConfirmClear(false)} title={`Clear ${range}?`} confirmLabel={eff.n === 1 ? 'Clear day' : 'Clear days'} danger
-        onConfirm={() => clearRange(date, eff.n)} body={`Every meal and portion on ${eff.n === 1 ? 'that day' : 'those days'} comes off the plan. Anything already checked off stays in History, and Generate can fill ${eff.n === 1 ? 'it' : 'them'} again.`} />
+        onConfirm={() => { const undo = clearRange(date, eff.n); toast(`${range} cleared.`, { kind: 'ok', action: undoAction(undo) }); }} body={`Every meal and portion on ${eff.n === 1 ? 'that day' : 'those days'} comes off the plan. Anything already checked off stays in History, and Generate can fill ${eff.n === 1 ? 'it' : 'them'} again.`} />
     </div>
   );
 }

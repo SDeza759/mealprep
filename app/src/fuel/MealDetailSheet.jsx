@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { DAYS_NAMES, RECIPE_COOKING_DATA, round1 } from '../core/index.js';
+import { DAYS_NAMES, RECIPE_COOKING_DATA, COOK_FRESH, round1 } from '../core/index.js';
+import { mealScale, scaleStep } from './kitchen.js';
 import { fmtInt } from '../core/display.js';
 import { Sheet, Button, IconButton, Stepper, Toggle, Check, Section, Group, Row, Icon } from '../ui/index.jsx';
 import { MACROS, fmtShortDate, fmtDaySpan } from './common.js';
@@ -67,9 +68,10 @@ export function Ingredients({ ingredients, units, scaledNote = false }) {
   );
 }
 
-export function Steps({ cook }) {
+// `factor` scales the cooking liquid a step names to the meal's real size (1 = as written).
+export function Steps({ cook, factor = 1 }) {
   if (!cook || !cook.steps || !cook.steps.length) return <div className="small muted">No written steps for this recipe.</div>;
-  return <ol className="steps">{cook.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>;
+  return <ol className="steps">{cook.steps.map((s, i) => <li key={i}>{scaleStep(s, factor)}</li>)}</ol>;
 }
 
 // One planned meal. mode 'home' logs (eaten); mode 'plan' edits — cook ahead or fresh, per-day eaten
@@ -121,7 +123,7 @@ export default function MealDetailSheet({ mode = 'plan', planDoc, di, mi, iso, d
       {mode === 'plan' && (
         <>
           <Group>
-            <Row title="Cook ahead" sub={isFresh ? 'Off — cooked fresh on the day, not part of Cook day' : cookName ? `Batch-cooked ${cookName} with the rest` : 'Batch-cooked with the rest'}
+            <Row title="Cook ahead" sub={/fish/.test(COOK_FRESH[meal.originalName] || '') ? `${COOK_FRESH[meal.originalName] === 'raw fish' ? 'Raw' : 'Rare'} fish: make it the day you eat it` : isFresh ? 'Off — cooked fresh on the day, not part of Cook day' : cookName ? `Batch-cooked ${cookName} with the rest` : 'Batch-cooked with the rest'}
               trailing={<Toggle on={!isFresh} onChange={() => actions.toggleTag(di, mi)} label="Cook ahead" />} />
           </Group>
           <Section label={list.length > 1 ? 'Days' : 'Day'} right={<span className="tiny muted">Eaten · portions</span>}>
@@ -148,7 +150,7 @@ export default function MealDetailSheet({ mode = 'plan', planDoc, di, mi, iso, d
       </Section>
 
       <Section label="Steps">
-        <Steps cook={cook} />
+        <Steps cook={cook} factor={mealScale(meal)} />
       </Section>
     </Sheet>
   );

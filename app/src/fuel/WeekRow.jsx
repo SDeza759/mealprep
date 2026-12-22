@@ -4,8 +4,8 @@ import * as ops from '../core/planOps.js';
 import { Button, Icon, IconButton, Ring, cx, useIsDesktop } from '../ui/index.jsx';
 import { SHORT, fmtDayDate, fmtRange, plural } from './common.js';
 import { addDaysIso, parseIso, todayIso, weekdayIndex } from './dates.js';
-import { dayOf } from './derive.js';
-import { eatenOn } from './log.js';
+import { dayOf, weekOf } from './derive.js';
+import { eatenOn, targetsOn } from './log.js';
 import DatePick from './DatePick.jsx';
 
 const MAX_WEEKS = 52; // how far the arrows page, either side of today
@@ -23,7 +23,7 @@ function dayInfo(plans, log, excluded, T, iso) {
     iso, di, kind: 'plan', meals: day.meals.length, count: e.count, planned: e.planned,
     frac: day.totals.calories > 0 ? Math.min(1, e.totals.calories / day.totals.calories) : 0,
     done: e.planned > 0 && e.count >= e.planned,
-    onTarget: ops.zoneCheck(e.totals, T).ok,
+    onTarget: ops.zoneCheck(e.totals, targetsOn({ log, week: weekOf(plans, iso), di, iso, today: todayIso(), T })).ok,
   };
 }
 

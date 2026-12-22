@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { RECIPES, RECIPE_COOKING_DATA, DEFAULT_MACROS_PER100, getCategory } from '../core/index.js';
+import { RECIPES, RECIPE_COOKING_DATA, recipeFor, foodRules, DEFAULT_MACROS_PER100, getCategory } from '../core/index.js';
 import { fmtInt } from '../core/display.js';
-import { Search, Sheet, Chip, IconButton, Group, Row, Section, Empty, Icon, useIsDesktop } from '../ui/index.jsx';
+import { Search, Sheet, Chip, Button, IconButton, Group, Row, Section, Empty, Icon, useIsDesktop } from '../ui/index.jsx';
 import { useFavorites, useSettings } from './hooks.js';
 import { MacroTiles, Ingredients, Steps } from './MealDetailSheet.jsx';
 import { plural } from './common.js';
@@ -10,13 +10,16 @@ import { MacroLine, Kcal } from './bits.jsx';
 const CUISINES = [...new Set(RECIPES.map((r) => r.cuisine))].sort((a, b) => a.localeCompare(b));
 
 function RecipeSheet({ recipe, onClose, favorites, toggleFav }) {
-  const [settings] = useSettings();
+  const [settings, patch] = useSettings();
   if (!recipe) return null;
+  const out = settings.food.recipes.includes(recipe.name);
+  const toggleOut = () => patch({ food: { ...settings.food, recipes: out ? settings.food.recipes.filter((n) => n !== recipe.name) : [...settings.food.recipes, recipe.name] } });
   const cook = RECIPE_COOKING_DATA[recipe.name];
   const isFav = !!favorites[recipe.name];
   return (
     <Sheet open onClose={onClose} title={recipe.name} subtitle={[recipe.cuisine, recipe.servingSize, cook && `${cook.prepTime} prep · ${cook.cookTime} cook`].filter(Boolean).join(' · ')}
-      headRight={<IconButton icon="star" size="sm" filled on={isFav} label={isFav ? 'Remove from favorites' : 'Add to favorites'} onClick={() => toggleFav(recipe.name)} />}>
+      headRight={<IconButton icon="star" size="sm" filled on={isFav} label={isFav ? 'Remove from favorites' : 'Add to favorites'} onClick={() => toggleFav(recipe.name)} />}
+      footer={<Button block onClick={toggleOut}>{out ? 'Use it in plans again' : 'Leave it out of plans'}</Button>}>
       <div className="stack-sm">
         <MacroTiles m={recipe.totalMacros} />
         <div className="note" style={{ padding: 0 }}>As written. In a plan, amounts are scaled to fit the day's targets.</div>
@@ -54,6 +57,8 @@ export default function RecipesView() {
   const [open, setOpen] = useState(null);
   const [ingOpen, setIngOpen] = useState(false);
   const [favorites, toggleFav] = useFavorites();
+  const [settings] = useSettings();
+  const rules = useMemo(() => foodRules(settings.food), [settings.food]);
   const favCount = Object.keys(favorites).filter((k) => favorites[k]).length;
 
   const filtered = useMemo(() => {
@@ -71,6 +76,7 @@ export default function RecipesView() {
   };
   const meta = (r, protein = true) => {
     const cook = RECIPE_COOKING_DATA[r.name];
+    if (!recipeFor(r, rules)) return `${r.cuisine} · left out of plans`;
     return [r.cuisine, protein && `${Math.round(r.totalMacros.protein)} g protein`, cook && cook.cookTime].filter(Boolean).join(' · ');
   };
 
@@ -85,7 +91,7 @@ export default function RecipesView() {
       <div className="section-head"><span className="small muted">{plural(filtered.length, 'recipe')}</span><button type="button" className="link quiet" onClick={() => setIngOpen(true)}><Icon name="list" size={15} />Ingredient data</button></div>
       {filtered.length === 0 ? (
         <Group><Empty icon={filter === 'fav' ? 'star' : 'search'} title={filter === 'fav' && !q ? 'No favorites yet' : 'No matches'}>
-          {filter === 'fav' && !q ? 'Tap the star on a recipe you like. Favorites come first when you swap a meal.' : 'Try another word or filter.'}
+          {filter === 'fav' && !q ? 'Tap the star on a recipe you like. Favorites come up more often in new plans, and first when you swap a meal.' : 'Try another word or filter.'}
         </Empty></Group>
       ) : desktop ? (
         <div className="rgrid">

@@ -12,6 +12,8 @@ export default function More() {
   const [settings] = useSettings();
   const T = useTargets();
   const t = settings.targets;
+  const f = settings.food;
+  const left = f.groups.length + f.ingredients.length + f.recipes.length;
   const go = (s) => () => navigate(`/more/${s}`);
   const val = (text, warn) => <span className="lrow-val" style={warn ? { color: 'var(--warn)' } : undefined}>{text}</span>;
 
@@ -22,6 +24,7 @@ export default function More() {
         <Group>
           <Row title="Daily targets" onClick={go('targets')} chevron
             trailing={T.pctValid ? val(`${fmtInt(T.calories)} kcal · ${t.carbPct}/${t.proteinPct}/${t.fatPct}`) : val('Needs fixing', true)} />
+          <Row title="Food preferences" onClick={go('food')} chevron trailing={val(left ? `${left} left out` : f.maxMinutes ? `Up to ${f.maxMinutes} min` : 'Everything')} />
           <Row title="Units" onClick={go('units')} chevron trailing={val(settings.units === 'metric' ? 'kg · g' : 'lb · oz')} />
         </Group>
       </Section>

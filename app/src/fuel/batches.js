@@ -97,11 +97,49 @@ export function regenJob(weeks, units, ws, di) {
   return { kind: 'fresh', dates, meals, entry: entry || dates.length > 1 ? { groupIndex: entry ? entry.groupIndex : -1, run: (entry && entry.run) || dates[0] } : null };
 }
 
-// Carry the jobs out on a copy of `weeks`. ctx: { T, overrides, mealCounts, emptyWeek, gen }.
+// How often each recipe has been planned in the last half year and ahead, one count per batch —
+// what the generator's rotation starts from. Dates about to be filled are left out.
+export function plannedCounts(weeks, skipDates, sinceIso) {
+  const skip = new Set(skipDates);
+  const seen = new Set();
+  const counts = {};
+  Object.keys(weeks || {}).forEach((ws) => {
+    const w = weeks[ws];
+    ((w && w.days) || []).forEach((day, di) => {
+      if (!hasMeals(day)) return;
+      const iso = addDaysIso(ws, di);
+      if (iso < sinceIso || skip.has(iso)) return;
+      const g = w.groups && w.groups[di];
+      const batch = g ? `${g.gen || ''}:${g.groupIndex}:${g.run || ws}` : iso;
+      day.meals.forEach((m) => {
+        const name = m.originalName || m.name;
+        const key = `${batch}|${name}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        counts[name] = (counts[name] || 0) + 1;
+      });
+    });
+  });
+  return counts;
+}
+// Recipes planned from two weeks before to one week after these dates — the days themselves
+// included, so asking for new meals does not bring the same ones back.
+export function recentNames(weeks, dates) {
+  const from = addDaysIso(dates[0], -14), to = addDaysIso(dates[dates.length - 1], 7);
+  const out = {};
+  for (let iso = from; iso <= to; iso = addDaysIso(iso, 1)) {
+    const day = dayAt(weeks, iso);
+    if (hasMeals(day)) day.meals.forEach((m) => { out[m.originalName || m.name] = true; });
+  }
+  return out;
+}
+
+// Carry the jobs out on a copy of `weeks`. ctx: { T, overrides, mealCounts, emptyWeek, gen, prefs } —
+// prefs = { food, favorites, reuse }, what the person asked the generator to respect.
 // A fresh batch is generated in the week its first day falls in — with that week's other batches,
 // so the week still avoids repeating a recipe — and copied onto its days in the next week.
 // → { weeks, isos (every date filled) }.
-export function applyJobs(weeksIn, jobs, { T, overrides, mealCounts, emptyWeek, gen }) {
+export function applyJobs(weeksIn, jobs, { T, overrides, mealCounts, emptyWeek, gen, prefs }) {
   const weeks = { ...(weeksIn || {}) };
   const opened = {};
   const isos = [];
@@ -138,7 +176,13 @@ export function applyJobs(weeksIn, jobs, { T, overrides, mealCounts, emptyWeek, 
     j.dates.forEach((d) => put(d, day, entryAt(weeks, j.donor), fresh));
   });
 
-  // Fresh batches, week by week.
+  // Fresh batches, week by week. The generator is told what has been planned lately.
+  const newDates = jobs.filter((j) => j.kind === 'fresh').flatMap((j) => j.dates).sort();
+  let known = prefs || {};
+  if (newDates.length) {
+    ops.setRotation(plannedCounts(weeksIn, newDates, addDaysIso(newDates[0], -182)));
+    known = { ...known, recent: recentNames(weeksIn, newDates) };
+  }
   const byWeek = {};
   jobs.filter((j) => j.kind === 'fresh' && j.dates.length).forEach((j) => {
     const ws = weekStartOf(j.dates[0]);
@@ -156,17 +200,40 @@ export function applyJobs(weeksIn, jobs, { T, overrides, mealCounts, emptyWeek, 
     const cur = open(ws);
     const r = ops.regenerateDays({
       days: cur.days, planGroups: cur.groups, selection: call.selection, T, overrides, groups: call.groups, excluded: [],
-      mealCounts: { ...ops.resolvedMealCounts(mealCounts), ...call.counts }, expand: false, seedNames, gen, entries: call.entries,
+      mealCounts: { ...ops.resolvedMealCounts(mealCounts), ...call.counts }, expand: false, seedNames, gen, entries: call.entries, prefs: known,
     });
     if (!r) return;
     r.names.forEach((nm) => { seedNames[nm] = true; });
     weeks[ws] = { ...cur, days: r.days, groups: r.groups, eaten: ops.dropDayKeys(cur.eaten, r.regenSet), servings: ops.dropDayKeys(cur.servings, r.regenSet), tags: ops.dropDayKeys(cur.tags, r.regenSet) };
     opened[ws] = false; // the next open() copies the new arrays before writing to them
-    r.regenSet.forEach((wd) => { if (r.days[wd]) isos.push(addDaysIso(ws, wd)); });
+    r.regenSet.forEach((wd) => {
+      if (!r.days[wd]) return;
+      isos.push(addDaysIso(ws, wd));
+      ops.freshSlots(r.days[wd]).forEach((mi) => { weeks[ws].tags[`${wd}-${mi}`] = 'fresh'; });
+    });
     call.copies.forEach((c) => {
       const day = dayAt(weeks, c.from);
-      if (hasMeals(day)) c.to.forEach((d) => put(d, day, c.entry, null));
+      if (hasMeals(day)) c.to.forEach((d) => put(d, day, c.entry, ops.freshSlots(day)));
     });
   });
   return { weeks, isos: isos.sort() };
+}
+
+// Fit planned days to other targets, keeping their meals: every date in `isos` is re-solved, once
+// per batch so its days stay identical. → the new week documents.
+export function refitDays(weeksIn, isos, { T, overrides }) {
+  const weeks = { ...(weeksIn || {}) };
+  const copied = {};
+  const fitted = {};
+  isos.forEach((iso) => {
+    const ws = weekStartOf(iso), di = weekdayIndex(iso);
+    const day = dayAt(weeks, iso);
+    if (!hasMeals(day)) return;
+    const g = entryAt(weeks, iso);
+    const key = g ? `${g.gen || ''}:${g.groupIndex}:${g.run || ws}|${day.meals.map((m) => m.name).join('|')}` : iso;
+    if (!fitted[key]) fitted[key] = ops.resolveDay(day, T, overrides);
+    if (!copied[ws]) { weeks[ws] = { ...weeks[ws], days: weeks[ws].days.slice() }; copied[ws] = true; }
+    weeks[ws].days[di] = ops.cloneDayTo(fitted[key], di);
+  });
+  return weeks;
 }

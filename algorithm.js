@@ -212,11 +212,51 @@ function lpMin(c, A, b) {
   return { x: x, obj: obj };
 }
 
+// ===== WHAT MOVES IN A MEAL =====
+// free   - scales on its own between 0.5x and 3.0x of the recipe;
+// egg    - moves in 50 g steps;
+// fixed  - counted items (bread, tortillas, a banana) and an egg that only binds: as written;
+// side   - spices, soy sauce and everything under 50 kcal (vegetables, aromatics, a spoon of oil).
+// Sides are not free to chase a macro, but they follow the SIZE of the meal: a meal served at twice
+// the recipe's calories gets twice the spinach, garlic and salt. That tie is linear. With D = the
+// recipe's calories without its sides, a side's scale is (calories of everything else) / D, so each
+// other ingredient simply carries its share of the sides with it. `carry` is that share: the sides'
+// macros per calorie of the rest.
+function mealShape(ingredients) {
+  var free = [], eggs = [], fixed = [], sides = [];
+  var sideMac = [0, 0, 0, 0], coreCal = 0;
+  ingredients.forEach(function(ing, ii) {
+    var A = [ing.calories || 0, ing.carbs || 0, ing.protein || 0, ing.fat || 0];
+    var it = { ii: ii, ing: ing, A: A };
+    if (ing.isSpice) { sides.push(it); return; }
+    if (ing.name === "Egg") {
+      // An egg that is not the meal's top protein source is a binder (katsu, milanese…): as written.
+      var binder = ingredients.some(function(o) { return o.name !== "Egg" && !o.isSpice && (o.protein || 0) > A[2]; });
+      (binder ? fixed : eggs).push(it);
+    } else if (isUnitBased(ing.name)) fixed.push(it);
+    else if (ing.name === "Soy Sauce" || A[0] < 50) {
+      sides.push(it);
+      for (var k = 0; k < 4; k++) sideMac[k] += A[k];
+      return;
+    } else free.push(it);
+    coreCal += A[0];
+  });
+  var carry = sideMac.map(function(v) { return coreCal > 0 ? v / coreCal : 0; });
+  return { free: free, eggs: eggs, fixed: fixed, sides: sides, coreCal: coreCal, carry: carry };
+}
+// An ingredient's macros together with the sides it brings along.
+function withSides(A, carry) { return A.map(function(v, k) { return v + A[0] * carry[k]; }); }
+// Sides in kitchen amounts: whole grams, seasoning to half a gram, never nothing.
+function sideGrams(ing, scale) {
+  if (ing.isSpice) return Math.max(Math.min(0.5, ing.grams), Math.round(ing.grams * scale * 2) / 2);
+  return Math.max(Math.min(1, ing.grams), Math.round(ing.grams * scale));
+}
+
 // ===== EXACT DAY SOLVER =====
-// The rules about WHAT may change are the same as ever: an ingredient scales between 0.5x and 3.0x
-// of the recipe unless it is a spice, soy sauce, counted in units, or under 50 kcal; eggs move in
-// 50 g steps, and an egg that only binds stays as written. What changed is HOW the amounts are
-// found. The old solver walked downhill from the recipe and stopped at the first acceptable point,
+// The rules about WHAT may change (see mealShape above): an ingredient scales between 0.5x and 3.0x
+// of the recipe unless it is counted in units; eggs move in 50 g steps, and an egg that only binds
+// stays as written; spices, soy sauce and items under 50 kcal follow the size of their meal. HOW the
+// amounts are found is exact. The old solver walked downhill from the recipe and stopped at the first acceptable point,
 // so it could miss a day that existed, and it had no say in how the calories were split. Each
 // question is now put to a linear programme, which answers it exactly:
 //   Can the day be on target (all four numbers within 5%)? If these meals can do it, it is found.
@@ -232,8 +272,9 @@ function lpMin(c, A, b) {
 // meals can be on target alone; else a shake if that puts the day on target; else, on a day that
 // cannot be on target, a shake only when protein is below the zone without one and the day ends
 // up closer with it (the amounts are then solved WITH the shake, not around it).
-// Returns { planShake, onTarget, reachable, proven, bestMiss, totals, mealCal }; reachable false
-// with proven true = no amounts put these meals on target.
+// Returns { planShake, onTarget, reachable, proven, bestMiss, totals, mealCal, stretch }; reachable
+// false with proven true = no amounts put these meals on target. `stretch` = how far the recipes were
+// pulled out of proportion: the average over the meals of ln(largest scale / smallest scale).
 var DAY_SOLVE = {
   LO: 0.5, HI: 3.0,
   ZONE: 0.05,       // the one fixed rule: every number within 5% of its target
@@ -255,46 +296,45 @@ function solveDay(allMealData, targetCal, targetCarbs, targetProtein, targetFat,
   var SH = [PROTEIN_SHAKE.calories, PROTEIN_SHAKE.carbs, PROTEIN_SHAKE.protein, PROTEIN_SHAKE.fat];
 
   // ----- classify ingredients -----
-  var baseline = [0, 0, 0, 0];
-  var mealFixedCal = [];
+  var baseline = [0, 0, 0, 0], ownBaseline = [0, 0, 0, 0]; // fixed items, with and without the sides they bring
+  var mealFixedCal = [], mealFixedCore = [];
   var vars = [];  // free to scale: { mi, ii, grams0, A, perGram }
   var eggs = [];  // 50 g steps:    { ..., grams: [options] }
-  for (i = 0; i < M; i++) mealFixedCal.push(0);
-  allMealData.forEach(function(meal, mi) {
-    meal.ingredients.forEach(function(ing, ii) {
-      var A = [ing.calories || 0, ing.carbs || 0, ing.protein || 0, ing.fat || 0];
-      var fixed = ing.isSpice || ing.name === "Soy Sauce" || (ing.name !== "Egg" && isUnitBased(ing.name)) || A[0] < 50;
-      if (!fixed && ing.name === "Egg") {
-        // An egg that is not the meal's top protein source is a binder (katsu, milanese…): as written.
-        meal.ingredients.forEach(function(other) {
-          if (other.name !== "Egg" && !other.isSpice && (other.protein || 0) > A[2]) fixed = true;
-        });
-      }
-      if (fixed) {
-        for (var f = 0; f < 4; f++) baseline[f] += A[f];
-        mealFixedCal[mi] += A[0];
-        return;
-      }
-      var g0 = ing.grams;
-      var v = { mi: mi, ii: ii, grams0: g0, A: A, perGram: [A[0] / g0, A[1] / g0, A[2] / g0, A[3] / g0] };
+  for (i = 0; i < M; i++) { mealFixedCal.push(0); mealFixedCore.push(0); }
+  var shapes = allMealData.map(function(meal) { return mealShape(meal.ingredients); });
+  // `A` / `perGram` are the ingredient's own macros; `E` adds the sides it brings along, and is what
+  // every linear programme below works with.
+  shapes.forEach(function(sh, mi) {
+    sh.fixed.forEach(function(it) {
+      var F = withSides(it.A, sh.carry);
+      for (var f = 0; f < 4; f++) { baseline[f] += F[f]; ownBaseline[f] += it.A[f]; }
+      mealFixedCal[mi] += F[0];
+      mealFixedCore[mi] += it.A[0];
+    });
+    function movable(it) {
+      var g0 = it.ing.grams, E = withSides(it.A, sh.carry);
+      return { mi: mi, ii: it.ii, grams0: g0, A: E, perGramE: E.map(function(v) { return v / g0; }), perGram: it.A.map(function(v) { return v / g0; }) };
+    }
+    sh.free.forEach(function(it) {
+      var v = movable(it), g0 = v.grams0;
       // whole grams: the smallest and largest amounts inside 0.5x–3.0x
       v.gMin = Math.ceil(g0 * C.LO - 1e-9); v.gMax = Math.max(v.gMin, Math.floor(g0 * C.HI + 1e-9));
       v.lo = v.gMin / g0; v.span = (v.gMax - v.gMin) / g0;
-      if (ing.name === "Egg") {
-        var minG = Math.ceil(g0 * C.LO / 50) * 50, maxG = Math.floor(g0 * C.HI / 50) * 50;
-        if (minG <= 0) minG = 50;
-        v.grams = [];
-        for (var g = minG; g <= maxG; g += 50) v.grams.push(g);
-        if (!v.grams.length) v.grams.push(Math.max(50, Math.round(g0 / 50) * 50));
-        eggs.push(v);
-      } else {
-        vars.push(v);
-      }
+      vars.push(v);
+    });
+    sh.eggs.forEach(function(it) {
+      var v = movable(it), g0 = v.grams0;
+      var minG = Math.ceil(g0 * C.LO / 50) * 50, maxG = Math.floor(g0 * C.HI / 50) * 50;
+      if (minG <= 0) minG = 50;
+      v.grams = [];
+      for (var g = minG; g <= maxG; g += 50) v.grams.push(g);
+      if (!v.grams.length) v.grams.push(Math.max(50, Math.round(g0 / 50) * 50));
+      eggs.push(v);
     });
   });
   var K = vars.length;
   var zoneLo = Math.round(100 * (1 - C.ZONE) * 1e6) / 1e6, zoneHi = Math.round(100 * (1 + C.ZONE) * 1e6) / 1e6; // 95 and 105
-  var result = { planShake: false, onTarget: false, reachable: false, proven: true, bestMiss: null };
+  var result = { planShake: false, onTarget: false, reachable: false, proven: true, bestMiss: null, stretch: 0 };
   if (K === 0 && eggs.length === 0) return result;
 
   var evenShare = (targetCal > 0 ? targetCal : 1) / M;
@@ -310,8 +350,8 @@ function solveDay(allMealData, targetCal, targetCarbs, targetProtein, targetFat,
     var base = baseline.slice(), mealBase = mealFixedCal.slice(), eggScale = [];
     for (var q = 0; q < eggs.length; q++) {
       var e = eggs[q], g = e.grams[pick[q]];
-      for (var kk = 0; kk < 4; kk++) base[kk] += e.perGram[kk] * g;
-      mealBase[e.mi] += e.perGram[0] * g;
+      for (var kk = 0; kk < 4; kk++) base[kk] += e.perGramE[kk] * g;
+      mealBase[e.mi] += e.perGramE[0] * g;
       eggScale.push(g / e.grams0);
     }
     return { pick: pick.slice(), base: base, mealBase: mealBase, eggScale: eggScale };
@@ -562,9 +602,28 @@ function solveDay(allMealData, targetCal, targetCarbs, targetProtein, targetFat,
     return out;
   }
 
-  // Turn a choice into grams and totals exactly as they will be written.
-  function realise(ch, shake) {
-    var grams = [], eggGrams = [], tot = baseline.slice(), mealCal = mealFixedCal.slice();
+  // The sides of every meal once the rest of it is in whole grams: { mi, ii, grams, mac }.
+  function sidesFor(core) {
+    var out = [];
+    shapes.forEach(function(sh, mi) {
+      var scale = sh.coreCal > 0 ? core[mi] / sh.coreCal : 1;
+      sh.sides.forEach(function(it) {
+        var g0 = it.ing.grams, g = sideGrams(it.ing, scale);
+        out.push({ mi: mi, ii: it.ii, grams: g, grams0: g0, mac: it.A.map(function(v) { return round1(v / g0 * g); }) });
+      });
+    });
+    return out;
+  }
+  function sumSides(sides) {
+    var t = [0, 0, 0, 0];
+    sides.forEach(function(x) { for (var q = 0; q < 4; q++) t[q] += x.mac[q]; });
+    return t;
+  }
+
+  // Turn a choice into grams and totals exactly as they will be written. `heldSides` keeps the sides
+  // a whole-gram repair started from (a gram of rice does not move the salt).
+  function realise(ch, shake, heldSides) {
+    var grams = [], eggGrams = [], tot = ownBaseline.slice(), mealCal = mealFixedCore.slice();
     for (i = 0; i < K; i++) {
       var g = Math.round(vars[i].grams0 * (vars[i].lo + ch.x[i]));
       g = g < vars[i].gMin ? vars[i].gMin : g > vars[i].gMax ? vars[i].gMax : g;
@@ -578,6 +637,9 @@ function solveDay(allMealData, targetCal, targetCarbs, targetProtein, targetFat,
       for (k = 0; k < 4; k++) tot[k] += round1(eggs[i].perGram[k] * eg);
       mealCal[eggs[i].mi] += round1(eggs[i].perGram[0] * eg);
     }
+    var sides = heldSides || sidesFor(mealCal), sideTot = sumSides(sides);
+    for (k = 0; k < 4; k++) tot[k] += sideTot[k];
+    sides.forEach(function(x) { mealCal[x.mi] += x.mac[0]; });
     if (shake) for (k = 0; k < 4; k++) tot[k] += SH[k];
     // On target is judged exactly as the app judges the stored day: totals to one decimal, each
     // as a percentage of its target, none below 95 or above 105.
@@ -590,14 +652,15 @@ function solveDay(allMealData, targetCal, targetCarbs, targetProtein, targetFat,
       if (pc < zoneLo || pc > zoneHi) inZone = false;
     }
     miss /= 100;
-    return { grams: grams, eggGrams: eggGrams, totals: tot, mealCal: mealCal, inZone: inZone, miss: miss };
+    return { grams: grams, eggGrams: eggGrams, sides: sides, totals: tot, mealCal: mealCal, inZone: inZone, miss: miss };
   }
 
   // Whole-gram repair for a day that rounding tipped out of the zone: move one ingredient by a
   // gram, or two ingredients by a gram each, for as long as that shrinks the worst miss.
   function nudge(real, ch, shake) {
     var grams = real.grams.slice(), q;
-    var fixedTot = baseline.slice();
+    var fixedTot = ownBaseline.slice(), heldTot = sumSides(real.sides);
+    for (k = 0; k < 4; k++) fixedTot[k] += heldTot[k];
     for (q = 0; q < eggs.length; q++) for (k = 0; k < 4; k++) fixedTot[k] += round1(eggs[q].perGram[k] * real.eggGrams[q]);
     if (shake) for (k = 0; k < 4; k++) fixedTot[k] += SH[k];
     function missNow() {
@@ -654,7 +717,7 @@ function solveDay(allMealData, targetCal, targetCarbs, targetProtein, targetFat,
     }
     var keep = ch.x;
     ch.x = grams.map(function(g, qi) { return g / vars[qi].grams0 - vars[qi].lo; });
-    var out = realise(ch, shake);
+    var out = realise(ch, shake, real.sides);
     ch.x = keep;
     return out;
   }
@@ -663,7 +726,8 @@ function solveDay(allMealData, targetCal, targetCarbs, targetProtein, targetFat,
   // three grams puts one more number on target without pushing another out (and without making
   // the day measurably less close), take it. A number at 94.98% reads as a miss; a gram fixes it.
   function settle(real, ch, shake) {
-    var grams = real.grams.slice(), fixedTot = baseline.slice(), q, pass, d;
+    var grams = real.grams.slice(), fixedTot = ownBaseline.slice(), heldTot = sumSides(real.sides), q, pass, d;
+    for (k = 0; k < 4; k++) fixedTot[k] += heldTot[k];
     for (q = 0; q < eggs.length; q++) for (k = 0; k < 4; k++) fixedTot[k] += round1(eggs[q].perGram[k] * real.eggGrams[q]);
     if (shake) for (k = 0; k < 4; k++) fixedTot[k] += SH[k];
     function look() {
@@ -699,7 +763,7 @@ function solveDay(allMealData, targetCal, targetCarbs, targetProtein, targetFat,
     if (!changed) return real;
     var keep = ch.x;
     ch.x = grams.map(function(g, qi) { return g / vars[qi].grams0 - vars[qi].lo; });
-    var out = realise(ch, shake);
+    var out = realise(ch, shake, real.sides);
     ch.x = keep;
     return out;
   }
@@ -756,7 +820,7 @@ function solveDay(allMealData, targetCal, targetCarbs, targetProtein, targetFat,
   function relaxedMiss(shake) {
     var K0 = K;
     eggs.forEach(function(e) {
-      vars.push({ mi: e.mi, ii: e.ii, grams0: e.grams0, A: e.A, perGram: e.perGram,
+      vars.push({ mi: e.mi, ii: e.ii, grams0: e.grams0, A: e.A, perGram: e.perGram, perGramE: e.perGramE,
                   lo: e.grams[0] / e.grams0, span: (e.grams[e.grams.length - 1] - e.grams[0]) / e.grams0 });
     });
     K = vars.length;
@@ -845,12 +909,26 @@ function solveDay(allMealData, targetCal, targetCarbs, targetProtein, targetFat,
   }
   for (i = 0; i < K; i++) write(vars[i], real.grams[i]);
   for (i = 0; i < eggs.length; i++) write(eggs[i], real.eggGrams[i]);
+  real.sides.forEach(function(x) {
+    var ing = allMealData[x.mi].ingredients[x.ii];
+    if (x.grams === x.grams0) return;
+    if (!ing.isSpice) ing.adjustment = "adjusted from " + x.grams0 + "g to " + x.grams + "g with the size of the meal";
+    ing.grams = x.grams;
+    for (var sk = 0; sk < 4; sk++) ing[macroKeys[sk]] = x.mac[sk];
+  });
+
+  // ----- how far the recipes were pulled out of proportion -----
+  var hiS = [], loS = [];
+  function see(mi, sc) { hiS[mi] = Math.max(hiS[mi] || 0, sc); loS[mi] = Math.min(loS[mi] || Infinity, sc); }
+  for (i = 0; i < K; i++) see(vars[i].mi, real.grams[i] / vars[i].grams0);
+  for (i = 0; i < eggs.length; i++) see(eggs[i].mi, real.eggGrams[i] / eggs[i].grams0);
+  for (j = 0; j < M; j++) if (hiS[j]) result.stretch += Math.log(hiS[j] / loS[j]) / M;
 
   // ----- off target: record why (read by the harness and the old app's debug panel) -----
   if (!real.inZone && !opts.suppressDiag) {
     var raw = baseline.slice(), fMin = baseline.slice(), fMax = baseline.slice(), q4;
-    vars.forEach(function(v) { for (q4 = 0; q4 < 4; q4++) { raw[q4] += v.A[q4]; fMin[q4] += v.perGram[q4] * v.gMin; fMax[q4] += v.perGram[q4] * v.gMax; } });
-    eggs.forEach(function(v) { for (q4 = 0; q4 < 4; q4++) { raw[q4] += v.A[q4]; fMin[q4] += v.perGram[q4] * v.grams[0]; fMax[q4] += v.perGram[q4] * v.grams[v.grams.length - 1]; } });
+    vars.forEach(function(v) { for (q4 = 0; q4 < 4; q4++) { raw[q4] += v.A[q4]; fMin[q4] += v.perGramE[q4] * v.gMin; fMax[q4] += v.perGramE[q4] * v.gMax; } });
+    eggs.forEach(function(v) { for (q4 = 0; q4 < 4; q4++) { raw[q4] += v.A[q4]; fMin[q4] += v.perGramE[q4] * v.grams[0]; fMax[q4] += v.perGramE[q4] * v.grams[v.grams.length - 1]; } });
     var labels = ["cal", "carbs", "pro", "fat"];
     var named = function(arr, fn) { var o = {}; labels.forEach(function(l, qi) { o[l] = fn(arr[qi], qi); }); return o; };
     var rnd = function(val) { return Math.round(val); };
@@ -919,6 +997,49 @@ function selectVariant(recipe, remainingCal, remainingCarbs, remainingPro, remai
   recipe.selectedVariant = bestV;
 }
 
+// ===== FOOD PREFERENCES =====
+// food = { groups: ["pork", …] (keys of FOOD_GROUPS), ingredients: [names], recipes: [names],
+//          maxMinutes: n | null }. Everything optional; nothing set = every recipe.
+function minutesOf(text) {
+  var h = /(\d+)\s*h/i.exec(text || ""), m = /(\d+)\s*min/i.exec(text || "");
+  return (h ? Number(h[1]) * 60 : 0) + (m ? Number(m[1]) : 0);
+}
+// Start to finish, as the recipe states it (preparation + cooking).
+function recipeMinutes(name) {
+  var c = RECIPE_COOKING_DATA[name];
+  return c ? minutesOf(c.prepTime) + minutesOf(c.cookTime) : 0;
+}
+function foodRules(food) {
+  var f = food || {}, names = {}, recipes = {};
+  (f.ingredients || []).forEach(function(n) { names[n] = true; });
+  (f.recipes || []).forEach(function(n) { recipes[n] = true; });
+  (f.groups || []).forEach(function(g) {
+    var G = FOOD_GROUPS[g];
+    if (!G) return;
+    G.items.forEach(function(n) { names[n] = true; });
+    (G.recipes || []).forEach(function(n) { recipes[n] = true; });
+  });
+  return { names: names, recipes: recipes, max: f.maxMinutes > 0 ? f.maxMinutes : 0 };
+}
+// The recipe as this person can have it: null when it is out, a copy holding only the allowed
+// versions when some of its variants are out, otherwise the recipe itself.
+function recipeFor(recipe, rules) {
+  if (rules.recipes[recipe.name]) return null;
+  if (rules.max && recipeMinutes(recipe.name) > rules.max) return null;
+  var clean = function(ings) { return !ings.some(function(i) { return rules.names[i.name]; }); };
+  if (recipe.variants && recipe.variants.length) {
+    var ok = recipe.variants.filter(function(v) { return clean(v.ingredients); });
+    if (!ok.length) return null;
+    return ok.length === recipe.variants.length ? recipe : Object.assign({}, recipe, { variants: ok });
+  }
+  return clean(recipe.ingredients) ? recipe : null;
+}
+function allowedRecipes(food) {
+  var rules = foodRules(food), out = [];
+  RECIPES.forEach(function(r) { var a = recipeFor(r, rules); if (a) out.push(a); });
+  return out;
+}
+
 // ===== COMBO-FIRST RECIPE SELECTION =====
 // Evaluates complete day combinations (2 or 3 recipes) before committing to any meal.
 // 50 random combos are sampled, hard-rejected if structurally incompatible, scored by
@@ -927,9 +1048,30 @@ function selectVariant(recipe, remainingCal, remainingCarbs, remainingPro, remai
 // two low-calorie recipes, etc.) because the FULL day is evaluated as a unit.
 // mealCounts (optional): { dayIndex: n } — explicit meals-per-day chosen by the user in the UI.
 // When a slot's day has no entry (or the arg is omitted, as the Node harness does), the legacy
-// calorie/parity heuristic below is used instead, so harness results stay unchanged.
-function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, overrides, dayGroups, excludedDays, seed, mealCounts) {
+// calorie/parity heuristic below is used instead.
+// opts (optional), what the app knows about the person:
+//   food      - foodRules input: what to leave out, longest cooking time
+//   favorites - { name: true }: come up more often
+//   recent    - { name: true }: eaten or planned lately, or just rejected: come up less often
+//   reuse     - true: prefer recipes that share ingredients (a shorter shopping list)
+//   have      - [recipe names] already in this week, whose ingredients are bought anyway
+//   quiet     - true: a trial run, log nothing
+var CHOOSE = {
+  TRIES: 16, TRIES_REUSE: 40,
+  STRETCH: 1, ROTATION: 0.15, RECENT: 0.5,
+  NEW_FRESH: 0.1, NEW_PANTRY: 0.05
+};
+var PERISHABLE = { "Produce": true, "Fruit": true, "Meat & Seafood": true, "Eggs & Dairy": true, "Bakery & Bread": true };
+function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, overrides, dayGroups, excludedDays, seed, mealCounts, opts) {
+  opts = opts || {};
   var days = new Array(7);
+  var pool = opts.food ? allowedRecipes(opts.food) : RECIPES;
+  if (!pool.length) return days;
+  var favorites = opts.favorites || {}, recent = opts.recent || {};
+  // Ingredients already on this week's shopping list (reuse mode).
+  var bought = {};
+  function buy(ings) { ings.forEach(function(i) { if (!i.isSpice) bought[i.name] = true; }); }
+  if (opts.reuse) (opts.have || []).forEach(function(n) { RECIPES.forEach(function(r) { if (r.name === n) buy(r.ingredients); }); });
   var excluded = excludedDays || [];
 
   // Build generation slots: each group shares one plan, ungrouped days get individual plans
@@ -951,17 +1093,23 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
     if (seed.recipeNames) Object.keys(seed.recipeNames).forEach(function(n) { weekRecipeNames[n] = seed.recipeNames[n]; });
   }
 
-  // Rotation multiplier: session-level fairness across all recipes.
-  // Fair share = totalSlots / RECIPES.length (unified pool of all recipes).
-  function rotationMultiplier(recipe) {
-    var total = state.recipeRotation.totalSlots;
-    if (total < 1) return 1.0;
-    var poolSize = RECIPES.length;
-    var fairShare = total / poolSize;
+  // Rotation: fairness across the recipes in play, from how often each has been planned. The app
+  // keeps state.recipeRotation between launches; without that memory the same twenty recipes win.
+  // A favorite counts as planned half as often, so it comes round sooner.
+  var poolTotal = 0;
+  pool.forEach(function(r) { poolTotal += state.recipeRotation.counts[r.name] || 0; });
+  function rotationRatio(recipe) {
+    if (poolTotal < 1) return 1;
     var count = state.recipeRotation.counts[recipe.name] || 0;
-    var ratio = count / Math.max(fairShare, 0.1);
-    if (ratio <= 1) return 1.0 + (1.0 - ratio) * 2.0;
-    return Math.max(0.1, 1.0 / ratio);
+    if (favorites[recipe.name]) count /= 2;
+    return count / Math.max(poolTotal / pool.length, 0.1);
+  }
+  function rotationMultiplier(recipe) {
+    var ratio = rotationRatio(recipe);
+    var m = ratio <= 1 ? 1.0 + (1.0 - ratio) * 2.0 : Math.max(0.1, 1.0 / ratio);
+    if (favorites[recipe.name]) m *= 1.3;
+    if (recent[recipe.name]) m *= 0.1;
+    return m;
   }
 
   // Sample one valid combo of mealsPerDay recipes from the pool.
@@ -975,7 +1123,7 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
     for (var m = 0; m < mealsPerDay; m++) {
       var attempts = 0;
       while (attempts < 20) {
-        var r = RECIPES[Math.floor(rng() * RECIPES.length)];
+        var r = pool[Math.floor(rng() * pool.length)];
         if (names[r.name]) { attempts++; continue; }
         if (weekRecipeNames[r.name]) { attempts++; continue; }
         // Select best variant based on remaining budget
@@ -984,6 +1132,8 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
         var remCarbs = Math.max(0.1, (targetCarbs - cumCarbs) / mealsLeft);
         var remPro = Math.max(0.1, (targetProtein - cumPro) / mealsLeft);
         var remFat = Math.max(0.1, (targetFat - cumFat) / mealsLeft);
+        // A variant recipe goes in as a copy: the pick belongs to this combo, not to the recipe.
+        if (r.variants && r.variants.length) r = Object.assign({}, r);
         selectVariant(r, remCal, remCarbs, remPro, remFat);
         // Use variant macros if selected, else base macros
         var macros = (r.selectedVariant ? r.selectedVariant.totalMacros : r.totalMacros);
@@ -994,11 +1144,15 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
         break;
       }
       if (combo.length <= m) {
-        for (var fi = 0; fi < RECIPES.length; fi++) {
-          if (!names[RECIPES[fi].name]) {
-            selectVariant(RECIPES[fi], targetCal / mealsPerDay, targetCarbs / mealsPerDay, targetProtein / mealsPerDay, targetFat / mealsPerDay);
-            combo.push(RECIPES[fi]); names[RECIPES[fi].name] = true; break;
-          }
+        // Every draw was taken: any recipe not in this day yet, one not used this week if there is one.
+        var left = pool.filter(function(x) { return !names[x.name]; });
+        var unused = left.filter(function(x) { return !weekRecipeNames[x.name]; });
+        if (unused.length) left = unused;
+        if (left.length) {
+          var f = left[Math.floor(rng() * left.length)];
+          if (f.variants && f.variants.length) f = Object.assign({}, f);
+          selectVariant(f, targetCal / mealsPerDay, targetCarbs / mealsPerDay, targetProtein / mealsPerDay, targetFat / mealsPerDay);
+          combo.push(f); names[f.name] = true;
         }
       }
     }
@@ -1016,15 +1170,14 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
     var adj = [];
     combo.forEach(function(recipe) {
       var ings = recipe.selectedVariant ? recipe.selectedVariant.ingredients : recipe.ingredients;
-      ings.forEach(function(ing) {
-        var cal = ing.calories || 0, pro = ing.protein || 0;
-        var fat = ing.fat || 0, carbs = ing.carbs || 0;
-        if (ing.isSpice || ing.name === "Soy Sauce" ||
-            (ing.name !== "Egg" && isUnitBased(ing.name)) || cal < 50) {
-          fixCal += cal; fixPro += pro; fixFat += fat; fixCarbs += carbs;
-          return;
-        }
-        adj.push({ cal: cal, pro: pro, fat: fat, carbs: carbs });
+      var sh = mealShape(ings);
+      sh.fixed.forEach(function(it) {
+        var F = withSides(it.A, sh.carry);
+        fixCal += F[0]; fixCarbs += F[1]; fixPro += F[2]; fixFat += F[3];
+      });
+      sh.free.concat(sh.eggs).forEach(function(it) {
+        var E = withSides(it.A, sh.carry);
+        adj.push({ cal: E[0], carbs: E[1], pro: E[2], fat: E[3] });
       });
     });
 
@@ -1170,6 +1323,29 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
     return margins.length > 0 ? Math.min.apply(null, margins) : 0;
   }
 
+  // What makes one on-target, even day better than another:
+  //  - the recipes stay close to how they are written (stretch: ln of largest ÷ smallest scale);
+  //  - recipes that have come up less often than the others, and not lately;
+  //  - in reuse mode, few ingredients that are not on the list yet (fresh food counts most).
+  function choiceCost(res) {
+    var cost = res.stretch * CHOOSE.STRETCH, n = res.dayPicks.length;
+    res.dayPicks.forEach(function(r) {
+      cost += Math.min(3, rotationRatio(r)) * CHOOSE.ROTATION / n;
+      if (recent[r.name]) cost += CHOOSE.RECENT / n;
+    });
+    if (opts.reuse) {
+      var fresh = {};
+      res.allMealData.forEach(function(md) {
+        md.ingredients.forEach(function(i) {
+          if (i.isSpice || bought[i.name] || fresh[i.name]) return;
+          fresh[i.name] = true;
+          cost += PERISHABLE[INGREDIENT_CATEGORIES[i.name]] ? CHOOSE.NEW_FRESH : CHOOSE.NEW_PANTRY;
+        });
+      });
+    }
+    return cost;
+  }
+
   // Score a combo against daily targets. Returns { weight, macros, rejected }.
   // comboFeasible now returns a margin number (negative = infeasible, positive = margin).
   function scoreCombo(combo, relaxPct) {
@@ -1219,6 +1395,7 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
     var mealsPerDay = (userCount && userCount >= 1)
       ? Math.min(6, Math.floor(userCount))
       : (targetCal > 2200 ? 3 : (targetCal < 1500 ? 2 : (d % 2 === 0 ? 3 : 2)));
+    mealsPerDay = Math.min(mealsPerDay, pool.length); // fewer recipes left than meals asked for
 
     // Step 2: Generate 100 candidate combos (increased from 50 for better hard-rejection survival)
     var COMBO_COUNT = 100;
@@ -1296,7 +1473,7 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
     // Step 5: SOLVER-AS-FILTER — try top combos, accept first that solves to [95%, 105%].
     // Instead of picking one combo and accepting whatever the solver produces, we try
     // multiple combos and use the solver itself as the definitive filter.
-    var MAX_SOLVE_ATTEMPTS = Math.min(10, scored.length);
+    var MAX_SOLVE_ATTEMPTS = Math.min(opts.reuse ? CHOOSE.TRIES_REUSE : CHOOSE.TRIES, scored.length);
     var bestSolveResult = null; // {allMealData, dayTotals, dayMeals, dayPicks, maxDev}
 
     // shakeOpt: false = the meals alone, true = one protein shake is part of the day, 'auto' =
@@ -1339,16 +1516,16 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
         if (mm.totalMacros.calories < mnC) mnC = mm.totalMacros.calories;
       });
       var calSpread = (dm.length >= 2 && mnC > 0) ? mxC / mnC : 1;
-      return { allMealData: mealData, dayTotals: dt, dayMeals: dm, dayPicks: picks, maxDev: maxDev, inZone: !!solved.onTarget, calSpread: calSpread, planShake: !!solved.planShake };
+      return { allMealData: mealData, dayTotals: dt, dayMeals: dm, dayPicks: picks, maxDev: maxDev, inZone: !!solved.onTarget, calSpread: calSpread, planShake: !!solved.planShake, stretch: solved.stretch || 0 };
     }
 
-    // Balance-aware acceptance. The solver now returns each combo's most even on-target split,
-    // so "even" can be asked for properly: the first on-target combo whose meals are within
-    // BALANCED_SPREAD of each other is accepted; a combo that can only be on target lopsided
-    // keeps its place as best-so-far while the remaining top combos try to beat it on balance.
-    // Off-target fallback semantics (lowest worst miss) are unchanged.
+    // Which combo wins. Every top combo is solved; those that are on target with meals within
+    // BALANCED_SPREAD of each other compete, and the best cook's choice among them is taken
+    // (lowest choiceCost). If none is that even, the most even on-target one; if none is on
+    // target, the lowest worst miss.
     var BALANCED_SPREAD = 1.10;
     var bestInZoneResult = null; // among shakeless in-zone solves: lowest meal-calorie spread
+    var bestChoice = null;       // among the even ones: lowest choiceCost
     var bestShakeResult = null;  // among in-zone-only-with-a-planned-shake solves: lowest spread
     // Shake planning needs every target to be larger than the shake itself.
     var SH = PROTEIN_SHAKE;
@@ -1362,7 +1539,10 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
       if (solveResult.inZone && (!bestInZoneResult || solveResult.calSpread < bestInZoneResult.calSpread)) {
         bestInZoneResult = solveResult;
       }
-      if (solveResult.inZone && solveResult.calSpread <= BALANCED_SPREAD) break; // on target AND even, accept
+      if (solveResult.inZone && solveResult.calSpread <= BALANCED_SPREAD) {
+        solveResult.cost = choiceCost(solveResult);
+        if (!bestChoice || solveResult.cost < bestChoice.cost) bestChoice = solveResult;
+      }
       // Shake-aware rescue: solve this combo with one shake in the day, but only while NO
       // shakeless on-target solve exists — a shakeless day always outranks a planned shake, so
       // shakes stay rare. Never an early break: a later combo still deserves its chance to
@@ -1374,19 +1554,22 @@ function generatePlan(targetCal, targetCarbs, targetProtein, targetFat, override
         }
       }
     }
-    if (bestInZoneResult) bestSolveResult = bestInZoneResult;
+    if (bestChoice) bestSolveResult = bestChoice;
+    else if (bestInZoneResult) bestSolveResult = bestInZoneResult;
     else if (bestShakeResult) bestSolveResult = bestShakeResult; // on target WITH its shake beats an off-target day
 
     // Nothing reached the zone: solve the least-bad combo once more, unsuppressed so the reason
     // is logged, and let the solver decide the shake together with the amounts.
     if (!bestSolveResult.inZone) {
-      bestSolveResult = trySolveCombo(bestSolveResult.dayPicks, false, canPlanShake ? 'auto' : false);
+      bestSolveResult = trySolveCombo(bestSolveResult.dayPicks, !!opts.quiet, canPlanShake ? 'auto' : false);
     }
 
     var dayPicks = bestSolveResult.dayPicks;
     var allMealData = bestSolveResult.allMealData;
     var dayTotals = bestSolveResult.dayTotals;
     var dayMeals = bestSolveResult.dayMeals;
+
+    if (opts.reuse) allMealData.forEach(function(md) { buy(md.ingredients); });
 
     // Update weekly trackers for the selected combo
     dayPicks.forEach(function(r) {
@@ -1433,6 +1616,12 @@ if (typeof module !== 'undefined' && module.exports) {
     solveDay,
     lpMin,
     DAY_SOLVE,
+    CHOOSE,
+    mealShape,
+    recipeMinutes,
+    foodRules,
+    recipeFor,
+    allowedRecipes,
     generatePlan,
     selectVariant,
     solveDayShakeAware,

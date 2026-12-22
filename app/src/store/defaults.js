@@ -7,6 +7,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   accent: 'orange',       // 'orange' | 'lime' | 'sky'
   units: 'imperial',      // 'imperial' (lb · oz) | 'metric' (kg · g)
   planDays: 7,            // how many days Generate covers, from the selected day
+  food: { groups: [], ingredients: [], recipes: [], maxMinutes: null }, // what to leave out of plans; longest cooking time
+  shortList: false,       // prefer recipes that share ingredients
   planView: 'week',       // Fuel › Plan on desktop: 'week' (table) | 'month' (calendar grid)
   notifications: { enabled: false, mealReminders: false, proteinNudge: false, workoutReminder: false, weeklyReview: false },
 });
@@ -20,7 +22,7 @@ export const DEFAULT_DAYGROUPS = Object.freeze({
 });
 
 export const DEFAULT_PLANS = Object.freeze({ weeks: {} }); // { [mondayIso]: week plan }
-export const DEFAULT_LOG = Object.freeze({ days: {} });    // { [iso]: { [recipe key]: eaten snapshot } } — see fuel/log.js
+export const DEFAULT_LOG = Object.freeze({ days: {} });    // { [iso]: { [recipe key]: eaten snapshot } }, plus targets { [iso]: the day's targets } — see fuel/log.js
 export const DEFAULT_LIST = Object.freeze([]);
 export const DEFAULT_MAP = Object.freeze({});
 export const DEFAULT_STATS = Object.freeze({ plans: [] });

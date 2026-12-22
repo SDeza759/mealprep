@@ -10,7 +10,7 @@
 //     shake the user removed (noShake) never gets one back until it is regenerated;
 //   • the plan is a dense 7-array with nulls for days that have no entry.
 import {
-  RECIPES, PROTEIN_SHAKE, DAYS_NAMES, solveDay,
+  RECIPES, PROTEIN_SHAKE, DAYS_NAMES, COOK_FRESH, state, solveDay,
   applyIngredientOverrides, selectVariant, round1, generatePlan,
 } from './index.js';
 
@@ -26,15 +26,21 @@ export const EMPTY_DAY = Object.freeze({ meals: [], totals: EMPTY_TOTALS, protei
 export function targetsFrom(t) {
   const calories = Number(t.calories) || 0;
   const carbPct = Number(t.carbPct) || 0, proteinPct = Number(t.proteinPct) || 0, fatPct = Number(t.fatPct) || 0;
-  const pctSum = carbPct + proteinPct + fatPct;
+  const pctSum = round1(carbPct + proteinPct + fatPct);
   return {
     calories,
     carbGrams: round1((calories * (carbPct / 100)) / 4),
     proteinGrams: round1((calories * (proteinPct / 100)) / 4),
     fatGrams: round1((calories * (fatPct / 100)) / 9),
     pctSum,
-    pctValid: pctSum === 100 && calories > 0,
+    // A tenth either way is rounding: 33.3 + 33.3 + 33.3 is a split a person means as thirds.
+    pctValid: Math.abs(pctSum - 100) < 0.15 && calories > 0,
   };
+}
+// The part of the targets a day is judged by. Every planned day keeps the ones it was built for.
+export function slimTargets(T) { return { calories: T.calories, carbGrams: T.carbGrams, proteinGrams: T.proteinGrams, fatGrams: T.fatGrams }; }
+export function sameTargets(a, b) {
+  return !!a && !!b && ['calories', 'carbGrams', 'proteinGrams', 'fatGrams'].every((k) => Math.abs((a[k] || 0) - (b[k] || 0)) < 0.5);
 }
 
 const MACROS = [
@@ -304,12 +310,12 @@ function cloneMeal(meal) { return { ...meal, ingredients: meal.ingredients.map((
 // Rebuild one day from a fixed meal list. `shakeless` is the remove-shake path: no shake, and the
 // day is marked noShake so later edits don't sneak one back. Returns { day, possible }:
 // `possible` false = the solver has proven that no amounts put these meals on target.
-function computeDay(srcDay, meals, T, overrides, { shakeless = false } = {}) {
+function computeDay(srcDay, meals, T, overrides, { shakeless = false, quiet = false } = {}) {
   const isEmpty = meals.length === 0;
   const noShake = shakeless || !!srcDay.noShake;
   const mealData = mealDataFor(meals, overrides);
   const solved = isEmpty ? null
-    : solveDay(mealData, T.calories, T.carbGrams, T.proteinGrams, T.fatGrams, { shake: noShake ? false : 'auto' });
+    : solveDay(mealData, T.calories, T.carbGrams, T.proteinGrams, T.fatGrams, { shake: noShake ? false : 'auto', suppressDiag: quiet });
   const totals = { calories: 0, carbs: 0, protein: 0, fat: 0 };
   const rebuilt = mealData.map((md, idx) => {
     const mt = sumMacros(md.ingredients);
@@ -328,7 +334,7 @@ function computeDay(srcDay, meals, T, overrides, { shakeless = false } = {}) {
     totals.calories += proteinShake.calories; totals.carbs += proteinShake.carbs;
     totals.protein += proteinShake.protein; totals.fat += proteinShake.fat;
   }
-  const day = { ...srcDay, meals: rebuilt, totals: roundTotals(totals), proteinShake };
+  const day = { ...srcDay, meals: rebuilt, totals: roundTotals(totals), proteinShake, targets: slimTargets(T) };
   if (shakeless) day.noShake = true;
   // Never claim "cannot be done" without proof — and not for a day whose shake the user removed,
   // where a shake might be exactly what is missing.
@@ -368,15 +374,26 @@ export function makeMealFromRecipe(recipe, srcDay, mi, T) {
   };
 }
 
-// Swap the meal at mi (or append when isAdd) and re-solve the day; cloned to the whole group.
-export function swapMeal({ days, planGroups, di, mi, recipe, T, overrides, isAdd = false }) {
-  const members = planGroupMembers(days, planGroups, di);
-  const srcDay = days[di] || EMPTY_DAY;
+function dayWithRecipe({ srcDay, mi, recipe, T, overrides, isAdd, quiet }) {
   const newMeal = makeMealFromRecipe(recipe, srcDay, mi, T);
   const newMeals = isAdd
     ? srcDay.meals.map(cloneMeal).concat([newMeal])
     : srcDay.meals.map((m, i) => (i === mi ? newMeal : cloneMeal(m)));
-  const { day, possible } = computeDay(srcDay, newMeals, T, overrides);
+  return computeDay(srcDay, newMeals, T, overrides, { quiet });
+}
+
+// What the day would be with this recipe in it — the very calculation swapMeal makes, so the swap
+// list's "fits" is the result of the swap, never an estimate of it.
+export function tryRecipe({ day: srcDay, mi, recipe, T, overrides, isAdd = false }) {
+  const { day } = dayWithRecipe({ srcDay: srcDay || EMPTY_DAY, mi, recipe, T, overrides, isAdd, quiet: true });
+  return { zone: zoneCheck(day.totals, T), kcal: day.meals[isAdd ? day.meals.length - 1 : mi].totalMacros.calories };
+}
+
+// Swap the meal at mi (or append when isAdd) and re-solve the day; cloned to the whole group.
+export function swapMeal({ days, planGroups, di, mi, recipe, T, overrides, isAdd = false }) {
+  const members = planGroupMembers(days, planGroups, di);
+  const srcDay = days[di] || EMPTY_DAY;
+  const { day, possible } = dayWithRecipe({ srcDay, mi, recipe, T, overrides, isAdd });
   return { days: writeMembers(days, members, day), members, zone: zoneCheck(day.totals, T), possible };
 }
 
@@ -415,7 +432,7 @@ export function generateWeek({ T, overrides, groups, excluded, mealCounts }) {
 // used elsewhere in the same generation) seed the week tracker so nothing is duplicated. `entries`
 // { di: batch entry | null } is what gets written to the plan's groups for the regenerated days;
 // without it they are tagged with their group index and `gen`.
-export function regenerateDays({ days, planGroups, selection, T, overrides, groups, excluded, mealCounts, expand = true, seedNames = null, gen = null, entries = null }) {
+export function regenerateDays({ days, planGroups, selection, T, overrides, groups, excluded, mealCounts, expand = true, seedNames = null, gen = null, entries = null, prefs = null }) {
   const regenSet = new Set();
   selection.forEach((di) => {
     if (!expand) { if (!excluded.includes(di)) regenSet.add(di); return; }
@@ -431,8 +448,9 @@ export function regenerateDays({ days, planGroups, selection, T, overrides, grou
     if (!day || regenSet.has(di) || excluded.includes(di)) return;
     day.meals.forEach((meal) => { seed.recipeNames[meal.name] = true; });
   });
-  const p = generatePlan(T.calories, T.carbGrams, T.proteinGrams, T.fatGrams, overrides || {}, groups, excludedForCall, seed, resolvedMealCounts(mealCounts));
-  const nextDays = Array.from({ length: 7 }, (_, di) => (regenSet.has(di) ? p[di] || null : days[di] || null));
+  const p = generatePlan(T.calories, T.carbGrams, T.proteinGrams, T.fatGrams, overrides || {}, groups, excludedForCall, seed, resolvedMealCounts(mealCounts),
+    prefs ? { ...prefs, have: Object.keys(seed.recipeNames) } : undefined);
+  const nextDays = Array.from({ length: 7 }, (_, di) => (regenSet.has(di) ? (p[di] ? { ...p[di], targets: slimTargets(T) } : null) : days[di] || null));
   const nextGroups = { ...(planGroups || {}) };
   const names = [];
   regenSet.forEach((d) => {
@@ -466,6 +484,35 @@ export function dropDayKeys(map, daySet) {
   const out = {};
   Object.keys(map || {}).forEach((k) => { if (!set.has(parseInt(k, 10))) out[k] = map[k]; });
   return out;
+}
+
+// The meals of a day that should not wait in the fridge (raw fish…): they start as cooked fresh.
+export function freshSlots(day) { return ((day && day.meals) || []).map((m, mi) => (COOK_FRESH[m.originalName || m.name] ? mi : -1)).filter((mi) => mi >= 0); }
+
+// How often each recipe has been planned, for the generator's rotation (it lives in the core's
+// `state`, which is empty after every launch). Mutated in place, never rebound.
+export function setRotation(counts) {
+  state.recipeRotation.counts = { ...counts };
+  state.recipeRotation.totalSlots = Object.values(counts).reduce((s, n) => s + n, 0);
+}
+
+// Can these targets be met with this person's recipes? One trial week, kept nowhere.
+// → { days, on (days on target), misses: [{ label, dir, count }] most common first }.
+export function trialWeek({ T, overrides, prefs, mealCounts, excluded }) {
+  const keep = { ...state.recipeRotation.counts };
+  setRotation({});
+  const plan = generatePlan(T.calories, T.carbGrams, T.proteinGrams, T.fatGrams, overrides || {}, [], excluded || [], null, resolvedMealCounts(mealCounts), { ...(prefs || {}), quiet: true });
+  setRotation(keep);
+  const misses = {};
+  let days = 0, on = 0;
+  densify(plan).forEach((day) => {
+    if (!day || !day.meals.length) return;
+    days++;
+    const z = zoneCheck(day.totals, T);
+    if (z.ok) on++;
+    z.off.forEach((o) => { const k = `${o.label} ${o.dir}`; (misses[k] = misses[k] || { label: o.label, dir: o.dir, count: 0 }).count++; });
+  });
+  return { days, on, misses: Object.values(misses).sort((a, b) => b.count - a.count) };
 }
 
 export const DAY_STRAIN = { high: 1100, low: 350 };

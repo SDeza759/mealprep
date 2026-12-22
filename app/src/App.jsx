@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
 import ThemeProvider from './theme/ThemeProvider.jsx';
-import { ToastProvider, Confirm } from './ui/index.jsx';
-import { clearAll } from './store/store.js';
+import { ToastProvider, Confirm, useToast } from './ui/index.jsx';
+import { clearAll, onSaveError } from './store/store.js';
+import { onRing, stopTimer } from './fuel/timers.js';
+import { ErrorBoundary, PageBoundary } from './shell/Recovery.jsx';
 import Shell from './shell/Shell.jsx';
 import Home from './screens/Home.jsx';
 import Fuel from './screens/Fuel.jsx';
@@ -35,13 +37,24 @@ function FreshStart() {
   );
 }
 
+// Things that can happen on any screen: a kitchen timer ends, or a change could not be saved.
+function Alerts() {
+  const toast = useToast();
+  useEffect(() => onRing((t) => toast(`${t.label}: the ${t.total} min timer is done.`, { kind: 'ok', duration: 30000, action: { label: 'Stop', onClick: () => stopTimer(t.id) } })), [toast]);
+  useEffect(() => onSaveError(() => toast('That change could not be saved on this device. Free up some space, then try again.', { kind: 'warn', duration: 12000 })), [toast]);
+  return null;
+}
+
 export default function App() {
   return (
+    <ErrorBoundary>
     <BrowserRouter basename={basename}>
       <ThemeProvider>
         <ToastProvider>
           <FreshStart />
+          <Alerts />
           <Shell>
+            <PageBoundary>
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/fuel/cook/:week/:day" element={<CookDay />} />
@@ -52,9 +65,11 @@ export default function App() {
               <Route path="/more/:section" element={<SettingsSection />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            </PageBoundary>
           </Shell>
         </ToastProvider>
       </ThemeProvider>
     </BrowserRouter>
+    </ErrorBoundary>
   );
 }
